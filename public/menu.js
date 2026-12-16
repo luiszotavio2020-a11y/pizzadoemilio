@@ -13,7 +13,6 @@ const paths = {
     '<path d="m13.1 4 1.9 5.3 5 1.9-5 1.9-1.9 5.3-2-5.3-5-1.9 5-1.9zM5 2v4m-2-2h4M5 16v5m-2.5-2.5h5"/>',
   half: '<circle cx="12" cy="12" r="8.7"/><path d="M12 3.3v17.4"/><circle cx="16" cy="10" r=".7"/><path d="M15.2 14.5h.01"/>',
   search: '<circle cx="10.5" cy="10.5" r="6.6"/><path d="m15.3 15.3 4.8 4.8"/>',
-  "arrow-down": '<path d="M12 4v15m-6-6 6 6 6-6"/>',
   "arrow-up": '<path d="M12 20V5m-6 6 6-6 6 6"/>',
   "arrow-right": '<path d="M4 12h15m-6-6 6 6-6 6"/>',
   plus: '<path d="M5 12h14M12 5v14"/>',
@@ -93,9 +92,9 @@ function productCard(product, index) {
     icon(symbol) +
     label +
     "</span></div>" +
-    '<div class="pizza-info"><h3><button type="button" class="open-product">' +
+    '<div class="pizza-info"><h2><button type="button" class="open-product">' +
     escapeHtml(product.name) +
-    "</button></h3><p>" +
+    "</button></h2><p>" +
     escapeHtml(product.description) +
     "</p>" +
     '<div class="price-line"><strong>' +
@@ -128,7 +127,7 @@ function renderProducts() {
   byId("clear-search").hidden = !byId("search").value;
   byId("products").innerHTML = products.length
     ? products.map(productCard).join("")
-    : '<div class="no-results"><h3>Nenhuma pizza encontrada</h3><button type="button" data-reset>Mostrar todos os sabores</button></div>';
+    : '<div class="no-results"><h2>Nenhuma pizza encontrada</h2><button type="button" data-reset>Mostrar todos os sabores</button></div>';
   byId("catalog-status").textContent =
     products.length === 1 ? "1 sabor encontrado" : products.length + " sabores encontrados";
   byId("products").setAttribute("aria-busy", "false");
@@ -275,7 +274,7 @@ async function loadMenu() {
   } catch {
     byId("products").setAttribute("aria-busy", "false");
     byId("products").innerHTML =
-      '<div class="no-results"><h3>Não foi possível abrir o cardápio</h3><button id="retry" type="button">Tentar novamente</button></div>';
+      '<div class="no-results"><h2>Não foi possível abrir o cardápio</h2><button id="retry" type="button">Tentar novamente</button></div>';
     byId("retry").addEventListener("click", loadMenu);
   }
 }
