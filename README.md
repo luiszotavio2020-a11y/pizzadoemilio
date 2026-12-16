@@ -4,6 +4,12 @@ Cardápio com retirada no balcão, sacola e acompanhamento do pagamento. Os sabo
 
 Veja as [proteções baseadas nos guias da OWASP](SECURITY.md), os testes de segurança e os cuidados para publicação.
 
+## Tarefas
+
+[Nova tarefa](https://github.com/luiszotavio2020-a11y/pizzadoemilio/issues/new?template=tarefa.md) · [Abertas](https://github.com/luiszotavio2020-a11y/pizzadoemilio/issues) · [Prioridade alta](https://github.com/luiszotavio2020-a11y/pizzadoemilio/issues?q=is%3Aissue+is%3Aopen+label%3A%22prioridade+alta%22) · [Em andamento](https://github.com/luiszotavio2020-a11y/pizzadoemilio/issues?q=is%3Aissue+is%3Aopen+label%3A%22em+andamento%22) · [Aguardando](https://github.com/luiszotavio2020-a11y/pizzadoemilio/issues?q=is%3Aissue+is%3Aopen+label%3Aaguardando)
+
+Para retomar uma tarefa no Codex, informe o número da issue e a ação desejada, como `Continue a #3`.
+
 ## Executar
 
 O servidor usa Python 3.10 ou superior e a Data API do Supabase. Configure o banco antes de executar `python3 server.py`. Abra [o cardápio local](http://localhost:3000). Use `--port` para escolher outra porta. Em produção, publique o servidor atrás de um proxy HTTPS.
