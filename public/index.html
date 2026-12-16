@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#184735" />
+    <meta
+      name="description"
+      content="Escolha sua pizza da Pizza do Emílio, monte a sacola e acompanhe seu pedido para retirada."
+    />
+    <title>Cardápio · Pizza do Emílio</title>
+    <link rel="icon" href="/img/chef.webp" type="image/webp" />
+    <link rel="preload" href="/fonts/dm-serif-text.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/img/hero.webp" as="image" fetchpriority="high" />
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/shop.css" />
+    <script type="module" src="/menu.js"></script>
+  </head>
+  <body id="inicio">
+    <a class="skip" href="#cardapio">Ir para o cardápio</a>
+    <header class="topbar">
+      <div class="topbar-inner wrap">
+        <a class="wordmark" href="#inicio" aria-label="Pizza do Emílio, início">
+          <img width="57" height="57" src="/img/chef.webp" alt="" />
+          <span><small>Pizza do</small><strong>Emílio</strong></span>
+        </a>
+        <nav aria-label="Principal">
+          <a class="nav-link selected" href="#cardapio"
+            ><span data-icon="book"></span><span>Cardápio</span></a
+          >
+          <button class="nav-link" id="orders">
+            <span data-icon="receipt"></span><span class="nav-order-text">Meus pedidos</span>
+          </button>
+          <button class="nav-link" id="profile" aria-label="Meus dados" title="Meus dados">
+            <span data-icon="person"></span><span class="nav-profile-text">Meus dados</span>
+          </button>
+        </nav>
+        <button type="button" class="header-bag" id="bag">
+          <span data-icon="bag"></span><span class="bag-label">Minha sacola</span
+          ><span class="bag-count" id="bag-count">0</span>
+        </button>
+      </div>
+    </header>
+    <main class="wrap">
+      <section class="hero" aria-label="Cardápio da Pizza do Emílio">
+        <div class="hero-content">
+          <div class="hero-label"><span></span>CARDÁPIO DIGITAL</div>
+          <h1>Hoje é dia<br />de <em>pizza.</em></h1>
+          <a href="#cardapio" class="hero-button"
+            >Escolher minha pizza <span data-icon="arrow-down"></span
+          ></a>
+        </div>
+      </section>
+      <div class="menu-layout" id="cardapio">
+        <section class="catalog" aria-labelledby="menu-title">
+          <div class="menu-tools">
+            <div class="catalog-heading">
+              <h2 id="menu-title">Nosso cardápio</h2>
+              <div class="search-box">
+                <span data-icon="search"></span
+                ><input
+                  id="search"
+                  type="search"
+                  placeholder="Buscar sabor"
+                  enterkeyhint="search"
+                  aria-label="Buscar pizza por sabor ou ingrediente"
+                  autocomplete="off"
+                /><button id="clear-search" type="button" aria-label="Limpar busca" hidden>
+                  <span data-icon="x"></span>
+                </button>
+              </div>
+            </div>
+            <div class="filter-bar" role="group" aria-label="Filtrar por categoria">
+              <button class="filter active" type="button" aria-pressed="true" data-filter="Todas">
+                <span data-icon="grid"></span>Todas
+              </button>
+              <button class="filter" type="button" aria-pressed="false" data-filter="Clássicas">
+                <span data-icon="pizza"></span>Clássicas
+              </button>
+              <button class="filter" type="button" aria-pressed="false" data-filter="Especiais">
+                <span data-icon="sparkles"></span>Especiais
+              </button>
+              <button class="filter" type="button" aria-pressed="false" data-filter="Meio a meio">
+                <span data-icon="half"></span>Meio a meio
+              </button>
+            </div>
+          </div>
+          <div class="product-grid" id="products" aria-busy="true"></div>
+          <div id="catalog-status" class="sr-only" role="status"></div>
+          <noscript>Ative o JavaScript para escolher suas pizzas e montar a sacola.</noscript>
+        </section>
+        <aside class="cart-side" aria-labelledby="aside-heading">
+          <div class="side-header">
+            <span class="side-icon" data-icon="bag"></span>
+            <h2 id="aside-heading">Sua sacola</h2>
+            <span id="side-count">0 itens</span>
+          </div>
+          <div id="side-body">
+            <div class="empty-side">
+              <img src="/img/empty-box.webp" alt="" height="104" width="132" />
+              <h3>Sua sacola está vazia</h3>
+              <p>Escolha seus sabores favoritos<br />para começar.</p>
+            </div>
+          </div>
+          <div class="side-bottom">
+            <div class="subtotal"><span>Subtotal</span><strong id="side-total">R$ 0,00</strong></div>
+            <button class="side-checkout" id="review" disabled>
+              Revisar pedido <span data-icon="arrow-right"></span>
+            </button>
+          </div>
+        </aside>
+      </div>
+    </main>
+    <footer class="footer wrap">
+      <button id="footer-brand" type="button">Pizza do Emílio</button>
+      <a href="#inicio">Voltar ao início <span data-icon="arrow-up"></span></a>
+    </footer>
+    <button id="mobile-bag" class="mobile-bag" hidden>
+      <span class="mobile-bag-label"
+        ><span data-icon="bag"></span>Ver sacola <span id="mobile-count"></span></span
+      ><strong id="mobile-total"></strong>
+    </button>
+    <div id="cart-update" class="sr-only" role="status" aria-live="polite"></div>
+  </body>
+</html>

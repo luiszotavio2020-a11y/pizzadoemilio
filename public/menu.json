@@ -1,0 +1,146 @@
+[
+  {
+    "id": "calabresa",
+    "name": "Calabresa",
+    "price": 3800,
+    "description": "Mussarela, calabresa em rodelas e temperos.",
+    "category": "Clássicas",
+    "image": "/img/calabresa.webp",
+    "ingredients": ["Mussarela", "Calabresa", "Temperos"]
+  },
+  {
+    "id": "frango-catupiry",
+    "name": "Frango com Catupiry",
+    "price": 4500,
+    "description": "Mussarela, frango desfiado, Catupiry e temperos.",
+    "category": "Especiais",
+    "image": "/img/frango-catupiry.webp",
+    "ingredients": ["Mussarela", "Frango", "Catupiry", "Temperos"]
+  },
+  {
+    "id": "marguerita",
+    "name": "Marguerita",
+    "price": 3800,
+    "description": "Mussarela, tomate e folhas de manjericão.",
+    "category": "Clássicas",
+    "image": "/img/marguerita.webp",
+    "ingredients": ["Mussarela", "Tomate", "Manjericão"]
+  },
+  {
+    "id": "mussarela",
+    "name": "Mussarela",
+    "price": 3800,
+    "description": "Uma camada generosa de mussarela com temperos.",
+    "category": "Clássicas",
+    "image": "/img/mussarela.webp",
+    "ingredients": ["Mussarela", "Temperos"]
+  },
+  {
+    "id": "bacon",
+    "name": "Bacon",
+    "price": 3800,
+    "description": "Mussarela, bacon e temperos.",
+    "category": "Clássicas",
+    "image": "/img/bacon.webp",
+    "ingredients": ["Mussarela", "Bacon", "Temperos"]
+  },
+  {
+    "id": "mista",
+    "name": "Mista",
+    "price": 3800,
+    "description": "Mussarela, presunto e calabresa.",
+    "category": "Clássicas",
+    "image": "/img/mista.webp",
+    "ingredients": ["Mussarela", "Presunto", "Calabresa"]
+  },
+  {
+    "id": "calabresa-com-cheddar",
+    "name": "Calabresa com cheddar",
+    "price": 4000,
+    "description": "Mussarela e calabresa com cheddar.",
+    "category": "Especiais",
+    "image": "/img/calabresa-com-cheddar.webp",
+    "ingredients": ["Mussarela", "Calabresa", "Cheddar"]
+  },
+  {
+    "id": "mega-mista",
+    "name": "Mega Mista (grande)",
+    "price": 5000,
+    "description": "Pizza grande com mussarela, calabresa, presunto e ovo.",
+    "category": "Especiais",
+    "image": "/img/mega-mista.webp",
+    "ingredients": ["Mussarela", "Calabresa", "Presunto", "Ovo"]
+  },
+  {
+    "id": "calabresa-3-queijos",
+    "name": "Calabresa e 3 queijos",
+    "price": 3800,
+    "description": "Meia calabresa, meia mussarela com cheddar e Catupiry.",
+    "category": "Meio a meio",
+    "image": "/img/calabresa-3-queijos.webp",
+    "ingredients": ["Calabresa", "Mussarela", "Cheddar", "Catupiry"]
+  },
+  {
+    "id": "calabresa-bacon",
+    "name": "Calabresa e bacon",
+    "price": 3800,
+    "description": "Meia calabresa, meia bacon, com mussarela e temperos.",
+    "category": "Meio a meio",
+    "image": "/img/calabresa-bacon.webp",
+    "ingredients": ["Calabresa", "Bacon", "Mussarela", "Temperos"]
+  },
+  {
+    "id": "portuguesa-lombinho",
+    "name": "Portuguesa e lombinho canadense",
+    "price": 3800,
+    "description": "Meia portuguesa com presunto e ovo, meia lombinho canadense, com mussarela.",
+    "category": "Meio a meio",
+    "image": "/img/portuguesa-lombinho.webp",
+    "ingredients": ["Mussarela", "Presunto", "Ovo", "Lombinho canadense"]
+  },
+  {
+    "id": "mussarela-portuguesa",
+    "name": "Mussarela e portuguesa",
+    "price": 3800,
+    "description": "Meia mussarela, meia portuguesa com presunto, ovo e temperos.",
+    "category": "Meio a meio",
+    "image": "/img/mussarela-portuguesa.webp",
+    "ingredients": ["Mussarela", "Presunto", "Ovo", "Temperos"]
+  },
+  {
+    "id": "portuguesa-3-queijos",
+    "name": "Portuguesa e 3 queijos",
+    "price": 3800,
+    "description": "Meia portuguesa com presunto e ovo, meia mussarela com cheddar e Catupiry.",
+    "category": "Meio a meio",
+    "image": "/img/portuguesa-3-queijos.webp",
+    "ingredients": ["Mussarela", "Presunto", "Ovo", "Cheddar", "Catupiry"]
+  },
+  {
+    "id": "lombinho-calabresa",
+    "name": "Lombinho e calabresa",
+    "price": 3800,
+    "description": "Meia lombinho canadense, meia calabresa, com mussarela e temperos.",
+    "category": "Meio a meio",
+    "image": "/img/lombinho-calabresa.webp",
+    "ingredients": ["Mussarela", "Lombinho canadense", "Calabresa", "Temperos"]
+  },
+  {
+    "id": "bacon-3-queijos",
+    "name": "Bacon e 3 queijos",
+    "price": 3800,
+    "description": "Meia bacon, meia mussarela com cheddar e Catupiry.",
+    "category": "Meio a meio",
+    "image": "/img/bacon-3-queijos.webp",
+    "ingredients": ["Mussarela", "Bacon", "Cheddar", "Catupiry"]
+  },
+  {
+    "id": "bacon-marguerita",
+    "name": "Bacon e marguerita",
+    "price": 3800,
+    "description": "Meia bacon, meia marguerita, com mussarela, tomate e manjericão.",
+    "category": "Meio a meio",
+    "image": "/img/bacon-marguerita.webp",
+    "ingredients": ["Mussarela", "Bacon", "Tomate", "Manjericão", "Temperos"]
+  }
+]

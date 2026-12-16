@@ -1,0 +1,195 @@
+.team-wrap {
+  width: min(100% - 40px, 920px);
+  margin-inline: auto;
+}
+.topbar .team-wrap {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+main.team-wrap {
+  padding-block: 40px;
+}
+.login-box,
+.team-card,
+dialog {
+  background: #fffefa;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+.login-box {
+  width: min(100%, 420px);
+  margin: clamp(20px, 8vh, 85px) auto;
+  padding: clamp(22px, 4vw, 34px);
+}
+main h1,
+dialog h2,
+.team-card h3 {
+  color: var(--dark-green);
+  font: 400 34px/1.1 var(--serif);
+  letter-spacing: -0.8px;
+  margin: 0 0 24px;
+}
+#board h1 {
+  font-size: clamp(35px, 4.3vw, 49px);
+}
+#login-form {
+  display: grid;
+  gap: 10px;
+}
+#login-form label {
+  font-weight: 650;
+}
+#login-form input {
+  width: 100%;
+  border: 1px solid #b0b7ae;
+  background: white;
+  color: var(--ink);
+  border-radius: 8px;
+  padding: 10px 12px;
+  min-height: 44px;
+}
+.primary,
+.secondary,
+.team-tabs button {
+  border: 1px solid transparent;
+  border-radius: 9px;
+  padding: 10px 16px;
+  min-height: 44px;
+  font-size: 14px;
+  font-weight: 650;
+}
+.primary {
+  background: var(--green);
+  color: #fff;
+}
+.primary:hover {
+  background: #296248;
+}
+.secondary,
+.team-tabs button {
+  border-color: var(--line);
+  background: #fffefa;
+  color: var(--green);
+}
+.secondary:hover,
+.team-tabs button:hover {
+  background: #edf0e8;
+}
+.team-tabs button[aria-pressed="true"] {
+  background: var(--green);
+  color: white;
+  border-color: var(--green);
+}
+button:disabled {
+  opacity: 0.55;
+}
+.tools {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.team-tabs,
+.dialog-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.team-tabs button {
+  border-radius: 25px;
+}
+.error {
+  color: #953819;
+  margin: 6px 0;
+}
+#feedback {
+  color: var(--muted);
+  min-height: 1.5em;
+  margin: 12px 0;
+  font-size: 14px;
+}
+#orders {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr));
+  align-items: start;
+}
+.team-card {
+  padding: 20px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.team-card header {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  align-items: baseline;
+}
+.team-card h3 {
+  font-size: 24px;
+  margin: 0;
+}
+.team-card time {
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.team-card ul {
+  padding: 14px 0 14px 20px;
+  margin: 14px 0;
+  border-block: 1px solid var(--line);
+}
+.team-card li + li {
+  margin-top: 6px;
+}
+.team-card li small {
+  display: block;
+  color: var(--muted);
+}
+.team-card p {
+  margin: 8px 0;
+}
+.team-card button {
+  margin-top: 10px;
+  width: 100%;
+}
+.empty-list {
+  padding: 28px 20px;
+  border: 1px dashed #c5c8bb;
+  border-radius: 14px;
+  text-align: center;
+  color: var(--muted);
+  margin: 0;
+}
+dialog {
+  color: var(--ink);
+  max-width: min(430px, calc(100vw - 32px));
+  padding: 24px;
+}
+dialog::backdrop {
+  background: #17291ed0;
+}
+dialog h2 {
+  font-size: 28px;
+  margin-bottom: 10px;
+}
+dialog p {
+  overflow-wrap: anywhere;
+}
+.dialog-actions {
+  justify-content: flex-end;
+}
+@media (max-width: 540px) {
+  .team-wrap {
+    width: calc(100% - 28px);
+  }
+  main.team-wrap {
+    padding-block: 26px;
+  }
+  .team-tabs button,
+  .secondary {
+    padding-inline: 12px;
+  }
+}

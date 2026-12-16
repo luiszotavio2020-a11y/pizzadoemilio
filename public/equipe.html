@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'none'; base-uri 'none'"
+    />
+    <meta name="theme-color" content="#174a36" />
+    <title>Painel da equipe · Pizza do Emílio</title>
+    <link rel="icon" href="/img/chef.webp" type="image/webp" />
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/equipe.css" />
+    <script src="/equipe.js" type="module"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-inner team-wrap">
+        <a class="wordmark" href="/" aria-label="Pizza do Emílio, cardápio">
+          <img width="56" height="56" src="/img/chef.webp" alt="" />
+          <span><small>Pizza do</small><strong>Emílio</strong></span>
+        </a>
+        <button type="button" class="secondary" id="logout" hidden>Sair do painel</button>
+      </div>
+    </header>
+    <main class="team-wrap">
+      <section class="login-box" id="login">
+        <h1>Acesso do gestor</h1>
+        <form id="login-form">
+          <label for="username">Usuário</label>
+          <input id="username" type="text" autocomplete="username" autocapitalize="off" required />
+          <label for="token">Senha</label>
+          <input id="token" type="password" autocomplete="current-password" required />
+          <p id="login-error" class="error" role="alert" hidden></p>
+          <button class="primary" type="submit">Entrar no painel</button>
+        </form>
+      </section>
+      <section id="board" hidden>
+        <h1>Painel da equipe</h1>
+        <div class="tools">
+          <div class="team-tabs" aria-label="Filas de pedidos" role="group">
+            <button type="button" data-list="pending" aria-pressed="true">Pagamentos pendentes</button>
+            <button type="button" data-list="kitchen" aria-pressed="false">Fila da cozinha</button>
+          </div>
+          <button type="button" id="refresh" class="secondary">Atualizar</button>
+        </div>
+        <p id="board-error" class="error" role="alert" hidden></p>
+        <p id="feedback" role="status"></p>
+        <h2 class="sr-only" id="list-heading">Pagamentos pendentes</h2>
+        <div id="orders" aria-labelledby="list-heading"></div>
+      </section>
+      <noscript>Ative o JavaScript para acessar o painel da equipe.</noscript>
+    </main>
+    <dialog id="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-info">
+      <h2 id="confirm-title"></h2>
+      <p id="confirm-info"></p>
+      <div class="dialog-actions">
+        <button type="button" id="cancel" class="secondary" autofocus>Voltar</button>
+        <button type="button" id="approve" class="primary"></button>
+      </div>
+    </dialog>
+  </body>
+</html>

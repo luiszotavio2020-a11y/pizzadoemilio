@@ -1,0 +1,563 @@
+"""Cardápio, pedidos e confirmação de pagamentos da Pizza do Emílio."""
+
+import argparse
+import base64
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import threading
+import uuid
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
+from http.cookies import SimpleCookie, CookieError
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.request import Request, urlopen
+
+from storage import StorageError, Supabase, load_environment
+
+load_environment()
+ROOT = Path(__file__).resolve().parent
+PUBLIC = ROOT / "public"
+METHODS = {"pix": "Pix", "credit": "Crédito", "debit": "Débito", "cash": "Dinheiro"}
+PAYMENT_TYPES = {"pix": "bank_transfer", "credit": "credit_card", "debit": "debit_card"}
+PAGBANK_TYPES = {"pix": "PIX", "credit": "CREDIT_CARD", "debit": "DEBIT_CARD"}
+BASE_URL = os.getenv("PUBLIC_BASE_URL", "").rstrip("/")
+PAGBANK_TOKEN = os.getenv("PAGBANK_TOKEN", "").strip()
+PAGBANK_ENV = os.getenv("PAGBANK_ENV", "sandbox")
+PAGBANK_DEBIT = os.getenv("PAGBANK_DEBIT") == "true"
+if PAGBANK_TOKEN and PAGBANK_ENV not in ("sandbox", "production"):
+    raise SystemExit("Defina PAGBANK_ENV como sandbox ou production.")
+SANDBOX = bool(PAGBANK_TOKEN and PAGBANK_ENV == "sandbox")
+db = Supabase(SANDBOX)
+PAGBANK_API = "https://sandbox.api.pagseguro.com" if SANDBOX else "https://api.pagseguro.com"
+MP_TOKEN = os.getenv("MERCADO_PAGO_ACCESS_TOKEN", "")
+MP_SECRET = os.getenv("MERCADO_PAGO_WEBHOOK_SECRET", "")
+STAFF_TOKEN = os.getenv("STAFF_TOKEN", "")
+STAFF_USER = os.getenv("STAFF_USER", "admin")
+PROFILE_COOKIE = "emilio_cliente"
+PROFILE_LIFETIME = 180 * 24 * 60 * 60
+CHECKOUT_LOCKS = [threading.Lock() for _ in range(64)]
+
+
+class Problem(Exception):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def mercado_pago_enabled():
+    url = urlsplit(BASE_URL)
+    return bool(MP_TOKEN and MP_SECRET and url.scheme == "https" and url.hostname)
+
+
+def online_methods():
+    if PAGBANK_TOKEN:
+        url = urlsplit(BASE_URL)
+        if url.scheme != "https" or not url.hostname or len(BASE_URL + "/api/pagbank") > 100:
+            raise Problem(503, "Configure o endereço HTTPS da pizzaria para receber pelo PagBank.")
+        return {key: "PagBank" for key in PAGBANK_TYPES if key != "debit" or PAGBANK_DEBIT}
+    if mercado_pago_enabled():
+        return {key: "Mercado Pago" for key in PAYMENT_TYPES}
+    return {}
+
+
+def profile_key(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def load_profile(token):
+    return db.profile(profile_key(token)) if token else None
+
+
+def update_profile(token, data):
+    if "profile" not in data:
+        raise Problem(400, "Informe os dados a salvar.")
+    profile = data["profile"]
+    if profile is None:
+        if token:
+            db.delete_profile(profile_key(token))
+        return None, ""
+    if not isinstance(profile, dict):
+        raise Problem(400, "Confira seus dados.")
+    name = required_text(profile.get("name"), 80, "Informe seu nome.")
+    address = profile.get("address", "")
+    if not isinstance(address, str) or len(address.strip()) > 240:
+        raise Problem(400, "Use até 240 caracteres para o endereço.")
+    address = address.strip()
+    if not load_profile(token):
+        token = secrets.token_urlsafe(32)
+    expires_at = datetime.now(timezone.utc) + timedelta(seconds=PROFILE_LIFETIME)
+    db.save_profile(profile_key(token), name, address, expires_at.isoformat())
+    return {"name": name, "address": address}, token
+
+
+def required_text(value, length, message):
+    if not isinstance(value, str) or not value.strip() or len(value.strip()) > length:
+        raise Problem(400, message)
+    return value.strip()
+
+
+def order_input(data):
+    request_id = data.get("requestId")
+    try:
+        request_id = str(uuid.UUID(request_id))
+    except (ValueError, TypeError, AttributeError):
+        raise Problem(400, "Atualize a sacola e tente novamente.")
+    name = required_text(data.get("name"), 80, "Informe o nome para retirada (até 80 caracteres).")
+    method = data.get("method")
+    if not isinstance(method, str) or method not in METHODS:
+        raise Problem(400, "Escolha uma forma de pagamento.")
+    cart = data.get("items")
+    if not isinstance(cart, list) or not 1 <= len(cart) <= 99:
+        raise Problem(400, "Adicione de uma a 99 pizzas ao pedido.")
+    catalog = {item["id"]: item for item in json.loads((PUBLIC / "menu.json").read_text())}
+    lines = []
+    for item in cart:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str) or item["id"] not in catalog:
+            raise Problem(400, "Uma das pizzas está indisponível. Revise a sacola.")
+        product = catalog[item["id"]]
+        quantity = item.get("quantity")
+        if type(quantity) is not int or not 1 <= quantity <= 99:
+            raise Problem(400, "Escolha uma quantidade entre 1 e 99.")
+        note = item.get("note", "")
+        if not isinstance(note, str) or len(note.strip()) > 250:
+            raise Problem(400, "Use até 250 caracteres na observação.")
+        lines.append({
+            "id": product["id"], "name": product["name"], "price": product["price"],
+            "quantity": quantity, "note": note.strip(),
+        })
+    if sum(item["quantity"] for item in lines) > 99:
+        raise Problem(400, "O limite é de 99 pizzas por pedido.")
+    total = sum(item["price"] * item["quantity"] for item in lines)
+    change_for = data.get("changeFor")
+    if change_for is not None and (
+        method != "cash" or type(change_for) is not int or not total <= change_for <= 99_999_999
+    ):
+        raise Problem(400, "O valor para troco precisa cobrir o total do pedido.")
+    details = (name, method, lines, change_for)
+    fingerprint = hashlib.sha256(json.dumps(details, sort_keys=True).encode()).hexdigest()
+    return request_id, name, method, lines, total, change_for, fingerprint
+
+
+def public_order(row):
+    return {
+        "orderId": row["id"], "number": f'{row["number"]:04d}', "name": row["name"],
+        "method": row["method"], "channel": row["channel"], "total": row["total"],
+        "provider": row["provider"], "sandbox": SANDBOX,
+        "status": "paid" if row["paid_at"] else "pending", "items": row["items"],
+        "createdAt": row["created_at"], "changeFor": row["change_for"], "collectedAt": row["collected_at"],
+        "checkoutUrl": None if row["paid_at"] else row["checkout_url"],
+    }
+
+
+def find_order(order_id):
+    try:
+        order_id = str(uuid.UUID(order_id))
+    except (ValueError, TypeError, AttributeError):
+        raise Problem(404, "Pedido não encontrado.")
+    order = db.order("id", order_id)
+    if not order:
+        raise Problem(404, "Pedido não encontrado.")
+    return order
+
+
+def payment_request(url, token, body=None, request_id=None):
+    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+    if request_id:
+        headers["X-Idempotency-Key"] = request_id
+    request = Request(url, data=json.dumps(body).encode() if body is not None else None, headers=headers)
+    try:
+        with urlopen(request, timeout=12) as response:
+            result = json.load(response)
+            if not isinstance(result, dict):
+                raise ValueError()
+            return result
+    except (HTTPError, URLError, TimeoutError, ValueError):
+        raise Problem(502, "O serviço de pagamento está indisponível. Tente novamente.")
+
+
+def pagbank_checkout(row):
+    order_id = row["id"]
+    callback = f"{BASE_URL}/api/payments/return?order={order_id}"
+    body = {
+        "reference_id": order_id,
+        "items": [{
+            "reference_id": line["id"], "name": line["name"],
+            "quantity": line["quantity"], "unit_amount": line["price"],
+        } for line in row["items"]],
+        "payment_methods": [{"type": PAGBANK_TYPES[row["method"]]}],
+        "redirect_url": callback,
+        "return_url": callback,
+        "payment_notification_urls": [BASE_URL + "/api/pagbank"],
+    }
+    if row["method"] == "credit":
+        body["payment_methods_configs"] = [{
+            "type": "CREDIT_CARD",
+            "config_options": [{"option": "INSTALLMENTS_LIMIT", "value": "1"}],
+        }]
+    result = payment_request(PAGBANK_API + "/checkouts", PAGBANK_TOKEN, body, order_id)
+    url = next((entry.get("href") for entry in result.get("links", []) if entry.get("rel") == "PAY"), "")
+    target = urlsplit(url or "")
+    checkout_id = result.get("id", "")
+    if (target.scheme != "https" or not target.hostname
+        or not target.hostname.endswith((".pagbank.com.br", ".pagseguro.uol.com.br", ".pagseguro.com.br"))
+        or not re.fullmatch(r"CHEC_[a-zA-Z0-9-]{1,80}", checkout_id)
+        or result.get("reference_id", order_id) != order_id):
+        raise Problem(502, "O PagBank não conseguiu abrir o pagamento. Tente novamente.")
+    return url, checkout_id
+
+
+def verify_pagbank(body):
+    # A notificação identifica o pedido. O pagamento é consultado com a conta da loja.
+    resource = body.get("id")
+    if not isinstance(resource, str) or not re.fullmatch(r"ORDE_[a-zA-Z0-9-]{1,80}", resource):
+        return
+    result = payment_request(PAGBANK_API + "/orders/" + resource, PAGBANK_TOKEN)
+    reference = result.get("reference_id")
+    if result.get("id") != resource or not isinstance(reference, str) or reference != body.get("reference_id"):
+        return
+    row = db.order("id", reference)
+    if not row or row["provider"] != "PagBank" or row["channel"] != "online" or row["paid_at"]:
+        return
+    for charge in result.get("charges", []):
+        amount = charge.get("amount", {})
+        summary = amount.get("summary", {})
+        identifier = charge.get("id", "")
+        if (charge.get("status") != "PAID" or not re.fullmatch(r"CHAR_[a-zA-Z0-9-]{1,80}", identifier)
+            or charge.get("payment_method", {}).get("type") != PAGBANK_TYPES[row["method"]]
+            or amount.get("currency") != "BRL" or amount.get("value") != row["total"]
+            or summary.get("paid", amount["value"]) != row["total"] or summary.get("refunded", 0) != 0):
+            continue
+        db.update_order(reference, {"payment_id": identifier, "paid_at": now()},
+                        {"paid_at": "is.null", "channel": "eq.online", "provider": "eq.PagBank"})
+        return
+
+
+def create_preference(row):
+    order_id = row["id"]
+    callback = f"{BASE_URL}/api/payments/return?order={order_id}"
+    chosen_type = PAYMENT_TYPES[row["method"]]
+    excluded = ["credit_card", "debit_card", "bank_transfer", "ticket", "atm",
+                "prepaid_card", "digital_wallet"]
+    payment_methods = {"excluded_payment_types": [{"id": t} for t in excluded if t != chosen_type]}
+    if row["method"] == "pix":
+        payment_methods["default_payment_method_id"] = "pix"
+    preference = {
+        "external_reference": order_id,
+        "items": [{
+            "id": line["id"], "title": line["name"], "quantity": line["quantity"],
+            "currency_id": "BRL", "unit_price": line["price"] / 100,
+        } for line in row["items"]],
+        "payment_methods": payment_methods,
+        "back_urls": {state: callback for state in ("success", "failure", "pending")},
+        "auto_return": "approved",
+        "notification_url": BASE_URL + "/api/payments/webhook?source_news=webhooks",
+    }
+    response = payment_request("https://api.mercadopago.com/checkout/preferences", MP_TOKEN, preference, order_id)
+    url = response.get("init_point", "")
+    hostname = urlsplit(url).hostname or ""
+    valid_host = hostname == "mercadopago.com.br" or hostname.endswith(".mercadopago.com.br")
+    if not valid_host or urlsplit(url).scheme != "https" or not response.get("collector_id"):
+        raise Problem(502, "A operadora não conseguiu abrir o pagamento. Tente novamente.")
+    return url, str(response["collector_id"])
+
+
+def create_order(data):
+    request_id, name, method, items, total, change_for, fingerprint = order_input(data)
+    provider = online_methods().get(method)
+    channel = "online" if provider else "counter"
+    if data.get("channel", channel) != channel:
+        raise Problem(409, "As formas de pagamento mudaram. Atualize o cardápio e tente de novo.")
+    row = db.create_order({
+        "id": str(uuid.uuid4()), "request_id": request_id, "fingerprint": fingerprint,
+        "name": name, "method": method, "channel": channel, "provider": provider,
+        "items": items, "total": total, "change_for": change_for,
+    })
+    if not row or row["fingerprint"] != fingerprint:
+        raise Problem(409, "A sacola mudou. Inicie um novo pedido.")
+    if row["channel"] == "counter" or row["checkout_url"] or row["paid_at"]:
+        return public_order(row)
+
+    lock = CHECKOUT_LOCKS[int(request_id[-2:], 16) % len(CHECKOUT_LOCKS)]
+    with lock:
+        row = find_order(row["id"])
+        if row["checkout_url"] or row["paid_at"]:
+            return public_order(row)
+        if row["provider"] != provider:
+            raise Problem(409, "A operadora mudou. Atualize o cardápio e refaça o pedido.")
+        if provider == "PagBank":
+            url, checkout_id = pagbank_checkout(row)
+            payment = {"checkout_url": url, "checkout_id": checkout_id}
+        else:
+            url, collector_id = create_preference(row)
+            payment = {"checkout_url": url, "collector_id": collector_id}
+        updated = db.update_order(row["id"], payment, {"checkout_url": "is.null", "paid_at": "is.null"})
+        return public_order(updated)
+
+
+def verify_payment(payment_id, expected_order=None):
+    """Somente o comprovante obtido da conta da pizzaria pode liberar um pagamento online."""
+    if not mercado_pago_enabled() or not re.fullmatch(r"[0-9]{1,30}", str(payment_id)):
+        return
+    result = payment_request("https://api.mercadopago.com/v1/payments/" + str(payment_id), MP_TOKEN)
+    order_id = result.get("external_reference")
+    if (not isinstance(order_id, str) or (expected_order and order_id != expected_order)
+        or str(result.get("id")) != str(payment_id) or result.get("status") != "approved"
+        or result.get("currency_id") != "BRL"):
+        return
+    try:
+        received = Decimal(str(result["transaction_amount"])) * 100
+        refunded = Decimal(str(result.get("transaction_amount_refunded", 0)))
+    except (KeyError, TypeError, InvalidOperation):
+        return
+    row = db.order("id", order_id)
+    if (row is None or row["paid_at"] or row["channel"] != "online" or row["provider"] != "Mercado Pago"
+        or received != row["total"] or refunded != 0
+        or str(result.get("collector_id")) != row["collector_id"]
+        or result.get("payment_type_id") != PAYMENT_TYPES.get(row["method"])
+        or (row["method"] == "pix" and result.get("payment_method_id") != "pix")):
+        return
+    db.update_order(order_id, {"payment_id": str(payment_id), "paid_at": now()},
+                    {"paid_at": "is.null", "channel": "eq.online", "provider": "eq.Mercado Pago"})
+
+
+def verify_notification(headers, query):
+    if not mercado_pago_enabled():
+        raise Problem(503, "Pagamento online indisponível.")
+    fields = dict(
+        part.strip().split("=", 1)
+        for part in headers.get("x-signature", "").split(",") if "=" in part
+    )
+    payment_id = query.get("data.id", [""])[0]
+    request_id = headers.get("x-request-id", "")
+    timestamp = fields.get("ts", "")
+    manifest = f"id:{payment_id.lower()};request-id:{request_id};ts:{timestamp};"
+    signature = hmac.new(MP_SECRET.encode(), manifest.encode(), hashlib.sha256).hexdigest()
+    if (not re.fullmatch(r"[0-9]{1,30}", payment_id) or not timestamp or not request_id
+        or not hmac.compare_digest(signature, fields.get("v1", ""))):
+        raise Problem(401, "Notificação inválida.")
+    return payment_id
+
+
+def confirm_counter(row):
+    if row["channel"] != "counter":
+        raise Problem(409, "O pagamento online exige confirmação da operadora.")
+    updated = db.update_order(row["id"], {"paid_at": now()},
+                              {"paid_at": "is.null", "channel": "eq.counter"})
+    return public_order(updated)
+
+
+def collect_order(row):
+    if not row["paid_at"]:
+        raise Problem(409, "Confirme o pagamento antes da retirada.")
+    updated = db.update_order(row["id"], {"collected_at": now()},
+                              {"paid_at": "not.is.null", "collected_at": "is.null"})
+    return public_order(updated)
+
+
+def staff_list(kitchen, include_online=False):
+    return [public_order(row) for row in db.queue(kitchen, include_online)]
+
+
+class Handler(SimpleHTTPRequestHandler):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, directory=str(PUBLIC), **kwargs)
+
+    def log_request(self, code="-", size="-"):
+        # URLs de acompanhamento contêm uma chave privada de acesso ao pedido.
+        pass
+
+    def list_directory(self, path):
+        self.send_error(404)
+        return None
+
+    def end_headers(self):
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if self.path.startswith("/api/"):
+            self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
+    def json_response(self, status, data, cookie=None):
+        raw = json.dumps(data, ensure_ascii=False).encode()
+        self.send_response(status)
+        if cookie is not None:
+            self.send_header("Set-Cookie", cookie)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def input(self, pagbank=False):
+        if self.headers.get_content_type() != "application/json":
+            raise Problem(415, "Envie os dados em JSON.")
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 1 <= length <= 100_000:
+                raise Problem(400, "Dados do pedido inválidos.")
+            raw = self.rfile.read(length)
+            if pagbank:
+                signature = hashlib.sha256(PAGBANK_TOKEN.encode() + b"-" + raw).hexdigest()
+                received = self.headers.get("x-authenticity-token", "")
+                if not PAGBANK_TOKEN or not hmac.compare_digest(signature.encode(), received.encode()):
+                    raise Problem(401, "Notificação inválida.")
+            data = json.loads(raw)
+        except (ValueError, UnicodeError):
+            raise Problem(400, "Dados do pedido inválidos.")
+        if not isinstance(data, dict):
+            raise Problem(400, "Dados do pedido inválidos.")
+        return data
+
+    def require_staff(self):
+        supplied = self.headers.get("Authorization", "")
+        expected = b"Bearer " + STAFF_TOKEN.encode()
+        if supplied.startswith("Basic "):
+            credentials = f"{STAFF_USER}:{STAFF_TOKEN}".encode()
+            expected = b"Basic " + base64.b64encode(credentials)
+        if not STAFF_TOKEN or not secrets.compare_digest(supplied.encode(), expected):
+            raise Problem(401, "Acesso exclusivo da equipe.")
+
+    def profile(self, method):
+        cookies = SimpleCookie()
+        try:
+            cookies.load(self.headers.get("Cookie", ""))
+        except CookieError:
+            cookies.clear()
+        token = cookies[PROFILE_COOKIE].value if PROFILE_COOKIE in cookies else ""
+        if method == "GET":
+            return self.json_response(200, {"profile": load_profile(token)})
+        profile, token = update_profile(token, self.input())
+        max_age = PROFILE_LIFETIME if profile else 0
+        cookie = f"{PROFILE_COOKIE}={token}; Path=/api/profile; HttpOnly; SameSite=Lax; Max-Age={max_age}"
+        if BASE_URL.startswith("https://") or self.headers.get("X-Forwarded-Proto") == "https":
+            cookie += "; Secure"
+        return self.json_response(200, {"profile": profile}, cookie)
+
+    def route(self, method):
+        parts = urlsplit(self.path)
+        path = parts.path.rstrip("/")
+        query = parse_qs(parts.query)
+        if path == "/api/profile":
+            return self.profile(method)
+        if method == "GET" and path == "/api/config":
+            methods = online_methods()
+            return self.json_response(200, {
+                "onlinePayments": bool(methods), "onlineMethods": methods, "sandbox": SANDBOX,
+            })
+        if method == "POST" and path == "/api/pagbank":
+            verify_pagbank(self.input(pagbank=True))
+            return self.json_response(200, {"received": True})
+        if method == "POST" and path == "/api/orders":
+            return self.json_response(201, create_order(self.input()))
+        if method == "GET" and re.fullmatch(r"/api/orders/[0-9a-f-]{36}", path):
+            return self.json_response(200, public_order(find_order(path.rsplit("/", 1)[1])))
+        if method == "POST" and path == "/api/payments/webhook":
+            payment_id = verify_notification(self.headers, query)
+            body = self.input()
+            resource = body.get("data")
+            if body.get("type") == "payment" and isinstance(resource, dict) and str(resource.get("id")) == payment_id:
+                verify_payment(payment_id)
+            return self.json_response(200, {"received": True})
+        if method == "GET" and path == "/api/payments/return":
+            order_id = query.get("order", [""])[0]
+            find_order(order_id)
+            if query.get("payment_id"):
+                try:
+                    verify_payment(query["payment_id"][0], expected_order=order_id)
+                except Problem as error:
+                    if error.status != 502:
+                        raise
+                    # O webhook continua responsável pela conciliação se a operadora estiver indisponível.
+            self.send_response(303)
+            self.send_header("Location", "/?" + urlencode({"pedido": order_id}))
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if path.startswith("/api/staff/"):
+            self.require_staff()
+            if method == "GET" and path in ("/api/staff/pending", "/api/staff/kitchen"):
+                return self.json_response(200, {
+                    "orders": staff_list(path.endswith("kitchen"), include_online=True),
+                    "sandbox": SANDBOX,
+                })
+            action = re.fullmatch(r"/api/staff/orders/([0-9a-f-]{36})/(confirm|collect)", path)
+            if method == "POST" and action:
+                row = find_order(action[1])
+                order = confirm_counter(row) if action[2] == "confirm" else collect_order(row)
+                return self.json_response(200, order)
+        raise Problem(404, "Caminho não encontrado.")
+
+    def handle_api(self, method):
+        try:
+            self.route(method)
+        except Problem as error:
+            self.json_response(error.status, {"error": str(error)})
+        except StorageError:
+            self.json_response(503, {"error": "Não foi possível consultar o banco de dados. Tente de novo."})
+        except (OSError, KeyError, TypeError, ValueError):
+            self.json_response(500, {"error": "Não foi possível concluir agora. Tente novamente."})
+
+    def do_GET(self):
+        if self.path.startswith("/api/"):
+            self.handle_api("GET")
+        else:
+            super().do_GET()
+
+    def do_POST(self):
+        self.handle_api("POST")
+
+
+def money(cents):
+    return "R$ " + f"{cents / 100:.2f}".replace(".", ",")
+
+
+def show_order(order):
+    print(f"#{order['number']} · {order['name']} · {METHODS[order['method']]} · {money(order['total'])}")
+    for item in order["items"]:
+        note = f" ({item['note']})" if item["note"] else ""
+        print(f"  {item['quantity']} × {item['name']}{note}")
+    if order["changeFor"] is not None:
+        print(f"  Troco para {money(order['changeFor'])}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", nargs="?", choices=("servir", "pendentes", "confirmar", "cozinha"), default="servir")
+    parser.add_argument("number", type=int, nargs="?", help="número do pedido recebido no caixa")
+    parser.add_argument("--port", type=int, default=int(os.getenv("PORT", "3000")))
+    args = parser.parse_args()
+    if args.action == "servir":
+        db.clear_expired_profiles()
+        server = ThreadingHTTPServer(("0.0.0.0", args.port), Handler)
+        print(f"Cardápio disponível na porta {server.server_port}.", flush=True)
+        server.serve_forever()
+    if args.action == "confirmar":
+        row = db.order("number", args.number) if args.number else None
+        if not row:
+            parser.exit(1, "Pedido não encontrado.\n")
+        try:
+            order = confirm_counter(row)
+        except Problem as error:
+            parser.exit(1, str(error) + "\n")
+        print("Pagamento confirmado. Pedido liberado para a cozinha.")
+        show_order(order)
+    elif args.action in ("pendentes", "cozinha"):
+        orders = staff_list(args.action == "cozinha")
+        if not orders:
+            print("Nenhum pedido.")
+        for order in orders:
+            show_order(order)
+
+
+if __name__ == "__main__":
+    main()

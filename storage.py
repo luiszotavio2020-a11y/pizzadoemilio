@@ -1,0 +1,108 @@
+"""Acesso à Data API do Supabase, exclusivo do servidor do cardápio."""
+
+import json
+import os
+from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+
+class StorageError(Exception):
+    pass
+
+
+def load_environment():
+    path = Path(__file__).with_name(".env")
+    if path.is_file():
+        for line in path.read_text().splitlines():
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            name, separator, value = line.partition("=")
+            if separator and name.strip().isidentifier():
+                os.environ.setdefault(name.strip(), value.strip())
+
+
+class Supabase:
+    def __init__(self, sandbox):
+        self.sandbox = sandbox
+        url = os.getenv("SUPABASE_URL", "").rstrip("/")
+        key = os.getenv("SUPABASE_PUBLISHABLE_KEY")
+        secret = os.getenv("PIZZA_DB_SECRET")
+        if not url.startswith("https://") or not key or not secret:
+            raise StorageError("Configure SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY e PIZZA_DB_SECRET.")
+        self.url = url + "/rest/v1/"
+        self.headers = {
+            "apikey": key,
+            "X-Emilio-Secret": secret,
+            "X-Emilio-Mode": "sandbox" if sandbox else "live",
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store",
+        }
+
+    def request(self, table, params=None, method="GET", data=None, prefer="return=representation"):
+        query = urlencode(params or {})
+        url = self.url + table + ("?" + query if query else "")
+        body = json.dumps(data).encode() if data is not None else None
+        request = Request(url, data=body, method=method, headers={**self.headers, "Prefer": prefer})
+        try:
+            with urlopen(request, timeout=9) as response:
+                raw = response.read()
+                return json.loads(raw) if raw else []
+        except HTTPError as exc:
+            raise StorageError(f"Supabase retornou HTTP {exc.code} em {method} {table}.") from exc
+        except (URLError, TimeoutError, ValueError, OSError) as exc:
+            raise StorageError("O Supabase está temporariamente indisponível.") from exc
+
+    def profile(self, token_hash):
+        rows = self.request("customers", {
+            "select": "name,address",
+            "token_hash": "eq." + token_hash,
+            "expires_at": "gt.now",
+        })
+        return rows[0] if rows else None
+
+    def save_profile(self, token_hash, name, address, expires_at):
+        self.request("customers", {"on_conflict": "token_hash"}, "POST", {
+            "token_hash": token_hash, "sandbox": self.sandbox,
+            "name": name, "address": address, "expires_at": expires_at,
+        }, prefer="resolution=merge-duplicates,return=minimal")
+
+    def delete_profile(self, token_hash):
+        self.request("customers", {"token_hash": "eq." + token_hash}, "DELETE", prefer="return=minimal")
+
+    def clear_expired_profiles(self):
+        self.request("customers", {"expires_at": "lte.now"}, "DELETE", prefer="return=minimal")
+
+    def order(self, column, value):
+        rows = self.request("orders", {column: f"eq.{value}", "limit": 1})
+        return rows[0] if rows else None
+
+    def create_order(self, values):
+        # A restrição UNIQUE mantém o mesmo pedido em tentativas simultâneas.
+        rows = self.request("orders", {"on_conflict": "request_id"}, "POST",
+                            {**values, "sandbox": self.sandbox},
+                            prefer="resolution=ignore-duplicates,return=representation")
+        if rows:
+            return rows[0]
+        return self.order("request_id", values["request_id"])
+
+    def update_order(self, order_id, changes, conditions):
+        # A condição e a gravação ocorrem no mesmo UPDATE do PostgreSQL.
+        rows = self.request("orders", {"id": "eq." + order_id, **conditions}, "PATCH", changes)
+        return rows[0] if rows else self.order("id", order_id)
+
+    def queue(self, kitchen, include_online):
+        query = {"order": "number.asc", "collected_at": "is.null",
+                 "paid_at": "not.is.null" if kitchen else "is.null"}
+        if not kitchen:
+            if include_online:
+                query["or"] = "(channel.eq.counter,checkout_url.not.is.null)"
+            else:
+                query["channel"] = "eq.counter"
+        rows = []
+        while True:
+            page = self.request("orders", {**query, "limit": 500, "offset": len(rows)})
+            rows.extend(page)
+            if len(page) < 500:
+                return rows
