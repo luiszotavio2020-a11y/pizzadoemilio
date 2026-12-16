@@ -50,7 +50,15 @@ PY
 
 O cliente pode salvar o nome e o endereço em **Meus dados** ou marcar **Lembrar meus dados neste navegador** ao finalizar o pedido. A opção **Excluir dados salvos** apaga o cadastro de preenchimento automático. O histórico de pedidos continua disponível. Como o atendimento está configurado para retirada no balcão, o endereço é opcional.
 
-O Supabase guarda o cadastro e o resumo criptográfico de um identificador aleatório. Um cookie HttpOnly identifica o navegador por 180 dias a partir da gravação. Outro navegador inicia com o formulário vazio. Um segundo cookie HttpOnly guarda as referências dos últimos 50 pedidos por 180 dias. O conteúdo dos recibos vem do servidor. Limpar os cookies do site remove o acesso pelo navegador.
+O Supabase guarda o cadastro e o resumo criptográfico de uma chave aleatória. Os cookies opcionais só funcionam com permissão. Outro navegador começa com o formulário vazio. Mesmo sem os opcionais, o cliente pode fazer um pedido e consultar o último recibo durante a sessão.
+
+## Privacidade e cookies
+
+O rodapé dá acesso à [política de privacidade](public/privacidade.html), aos [termos de cookies](public/cookies.html) e às preferências. A sacola e a tentativa de compra usam o armazenamento de sessão da aba. O cliente pode autorizar separadamente o preenchimento automático e o histórico de até 50 pedidos. Revogar o preenchimento exclui o cadastro opcional. Revogar o histórico remove a referência persistente aos recibos no navegador.
+
+Em uma instalação existente, aplique a [migração de preferências](supabase/migrations/20261216133830_preferencias_de_privacidade.sql) antes de atualizar o servidor. A tabela `public.privacy_choices` registra cada decisão com data, versão, meio da escolha, permissões e um resumo criptográfico da chave do navegador. O servidor confere a última decisão válida por até 180 dias e limpa registros expirados a cada hora enquanto estiver ativo. Os pedidos seguem uma política de retenção separada.
+
+Ao mudar as finalidades ou introduzir outras tecnologias opcionais, revise os dois textos e o aviso. Atualize em conjunto a versão nas páginas, em `public/privacy.js` e em `server.py`. Uma versão desconhecida mantém os opcionais desativados. Antes de publicar, valide com o responsável pela loja os prazos de guarda dos registros de venda, os fornecedores e o canal de atendimento.
 
 ## Receber no balcão
 

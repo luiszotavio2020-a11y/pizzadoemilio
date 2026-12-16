@@ -1,3 +1,5 @@
+import { enableProfile, preferences, privacyReady } from "./privacy.js";
+
 const money = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 const formatPrice = (cents) => money.format(cents / 100);
 const methods = { pix: "Pix", credit: "Cartão de crédito", debit: "Cartão de débito", cash: "Dinheiro" };
@@ -30,14 +32,17 @@ function html(value) {
 }
 function read(key, fallback) {
   try {
-    return JSON.parse(localStorage.getItem(key)) ?? fallback;
+    const storage = key === store.orders ? localStorage : sessionStorage;
+    return JSON.parse(storage.getItem(key)) ?? fallback;
   } catch {
     return fallback;
   }
 }
 function save(key, value) {
   try {
-    localStorage.setItem(key, JSON.stringify(value));
+    const storage = key === store.orders ? localStorage : sessionStorage;
+    if (value === null || (Array.isArray(value) && !value.length)) storage.removeItem(key);
+    else storage.setItem(key, JSON.stringify(value));
   } catch {
     /* The active session remains usable without storage. */
   }
@@ -103,10 +108,10 @@ function profileFields(values, checkout = false) {
       placeholder="Seu nome" value="${html(values.name)}">
   </label>
   ${
-    checkout
+    checkout || !preferences().profile
       ? `<label class="em-remember">
-    <input type="checkbox" name="remember" ${values.remember ? "checked" : ""}>
-    ${savedProfile ? "Atualizar meus dados salvos" : "Lembrar meus dados neste navegador"}
+    <input type="checkbox" name="remember" ${values.remember ? "checked" : ""} ${checkout ? "" : "required"}>
+    ${savedProfile ? "Atualizar meus dados salvos" : "Lembrar meus dados neste navegador por até 180 dias"}
   </label>`
       : ""
   }
@@ -114,7 +119,11 @@ function profileFields(values, checkout = false) {
     Endereço <span>Opcional</span>
     <textarea id="em-address" name="address" rows="${checkout ? 2 : 3}" maxlength="240" autocomplete="street-address"
       placeholder="Rua, número, complemento, bairro e cidade">${html(values.address)}</textarea>
-  </label>`;
+  </label>
+  <p class="data-notice">${checkout ? "Usamos seu nome para a retirada. " : ""}
+    ${preferences().profile ? "Você pode excluir o cadastro em Meus dados." : "Ao marcar, você permite um cookie para preencher nome e endereço nas próximas compras."}
+    <a href="/privacidade.html" target="_blank" rel="noopener">Política de privacidade</a>
+  </p>`;
 }
 
 function useProfile(profile) {
@@ -125,8 +134,11 @@ function useProfile(profile) {
 }
 
 function loadProfile() {
+  if (!preferences().profile) return Promise.resolve();
   return api("/api/profile")
-    .then(({ profile }) => useProfile(profile))
+    .then(({ profile }) => {
+      if (preferences().profile) useProfile(profile);
+    })
     .catch(() => {
       profileReady = null;
     });
@@ -139,6 +151,7 @@ export async function openProfile() {
     "drawer",
     header("Meus dados") + '<div class="em-fields" role="status">Carregando…</div>',
   );
+  await privacyReady;
   await (profileReady ??= loadProfile());
   if (!dialog.open || flow !== "profile") return;
   if (!profileReady) {
@@ -159,7 +172,7 @@ export async function openProfile() {
     <form id="em-profile" class="em-checkout-form">
       <div class="em-scroll em-fields">
         ${profileFields(savedProfile || customer)}
-        <p class="em-payment-info">Salve seus dados para preencher os próximos pedidos neste navegador.</p>
+        <p class="em-payment-info">Salvar os dados é opcional. Em um aparelho compartilhado, outras pessoas podem vê-los.</p>
         ${savedProfile ? '<button type="button" class="em-text-button" data-shop="forget">Excluir dados salvos</button>' : ""}
         <p class="em-error" role="alert" hidden></p>
       </div>
@@ -168,7 +181,8 @@ export async function openProfile() {
   );
 }
 
-async function saveProfile(values) {
+async function saveProfile(values, source = "profile") {
+  if (values) await enableProfile(source);
   const { profile } = await api("/api/profile", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -181,7 +195,7 @@ async function saveProfile(values) {
 async function submitProfile(remove = false) {
   if (checkoutBusy) return;
   const form = dialog.querySelector("#em-profile");
-  const values = remove ? null : Object.fromEntries(new FormData(form));
+  const values = remove ? null : { name: form.elements.name.value, address: form.elements.address.value };
   checkoutBusy = true;
   try {
     await saveProfile(values);
@@ -391,6 +405,7 @@ async function openCheckout() {
     header("Finalizar pedido", "cart") +
       '<p class="em-fields" role="status">Carregando dados do pedido…</p>',
   );
+  await privacyReady;
   await Promise.all([loadConfig(), (profileReady ??= loadProfile())]);
   if (!dialog.open || flow !== "checkout") return;
   renderCheckout();
@@ -471,10 +486,11 @@ function errorInForm(message) {
 function saveOrder(order) {
   orders = [order, ...orders.filter((old) => old.orderId !== order.orderId)]
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
-    .slice(0, 50);
+    .slice(0, preferences().history ? 50 : 1);
 }
 
 async function migrateHistory() {
+  if (!preferences().history) return;
   const old = read(store.orders, null);
   if (!Array.isArray(old)) return;
   const ids = old
@@ -530,7 +546,6 @@ async function checkoutId(payload) {
   return attempt.requestId;
 }
 function clearOrderedItems(ordered) {
-  restoreCart();
   for (const item of ordered) {
     const pos = cart.findIndex((row) => row.id === item.id && row.note === item.note);
     if (pos < 0) continue;
@@ -580,7 +595,7 @@ async function submitOrder(event) {
     await historyReady;
     const address = fields.get("address").trim();
     if (fields.has("remember") && (name !== savedProfile?.name || address !== savedProfile?.address)) {
-      await saveProfile({ name, address });
+      await saveProfile({ name, address }, "checkout");
     }
     const order = await api("/api/orders", {
       method: "POST",
@@ -836,8 +851,18 @@ function onFormInput(event) {
 export function initShop(menu, callbacks = {}) {
   catalog = new Map(menu.map((item) => [item.id, item]));
   hooks = callbacks;
+  // Migre a sacola antiga para a aba atual. O histórico exige autorização própria.
+  try {
+    for (const key of [store.cart, store.attempt]) {
+      const previous = localStorage.getItem(key);
+      if (previous && !sessionStorage.getItem(key)) sessionStorage.setItem(key, previous);
+      localStorage.removeItem(key);
+    }
+  } catch {
+    // A sacola também funciona só na memória.
+  }
   restoreCart();
-  historyReady = migrateHistory().catch(() => {});
+  historyReady = privacyReady.then(migrateHistory).catch(() => {});
   attemptReady = restoreAttempt().catch(() => save(store.attempt, null));
   hooks.onCartChange?.(snapshot());
   if (dialog) return;
@@ -868,18 +893,21 @@ export function initShop(menu, callbacks = {}) {
     if (flow === "profile") submitProfile();
     else if (flow === "checkout") submitOrder(event);
   });
-  profileReady = loadProfile();
   toast = document.createElement("div");
   toast.className = "em-toast";
   toast.hidden = true;
   toast.setAttribute("role", "status");
   document.body.append(dialog, toast);
-  window.addEventListener("storage", (event) => {
-    if (event.key === store.cart && !checkoutBusy) {
-      restoreCart();
-      hooks.onCartChange?.(snapshot());
-      if (dialog.open && flow === "cart") renderCart();
-      if (dialog.open && flow === "checkout") cart.length ? renderCheckout() : openCart();
+  window.addEventListener("privacychange", (event) => {
+    if (event.detail === "profile" || event.detail === "checkout") return;
+    profileReady = null;
+    if (!preferences().profile) useProfile(null);
+    if (!preferences().history) orders = [];
+    if (event.detail !== "sync") historyReady = migrateHistory().catch(() => {});
+    if (!checkoutBusy && dialog.open && (flow === "profile" || flow === "checkout" || flow === "orders")) {
+      if (flow === "profile") openProfile();
+      else if (flow === "checkout") renderCheckout();
+      else openOrders();
     }
   });
   const locationUrl = new URL(window.location.href);

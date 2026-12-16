@@ -9,7 +9,7 @@ import re
 import secrets
 import threading
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from http.cookies import SimpleCookie, CookieError
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -49,6 +49,10 @@ profile_limit = RateLimit(30)
 PROFILE_COOKIE = "emilio_cliente"
 PROFILE_LIFETIME = 180 * 24 * 60 * 60
 HISTORY_COOKIE = "emilio_pedidos"
+CURRENT_COOKIE = "emilio_atual"
+PRIVACY_COOKIE = "emilio_privacidade"
+PRIVACY_VERSION = "2026-12-15.1"
+privacy_limit = RateLimit(30)
 CHECKOUT_LOCKS = [threading.Lock() for _ in range(64)]
 
 
@@ -87,7 +91,7 @@ def load_profile(token):
     return db.profile(profile_key(token)) if token else None
 
 
-def update_profile(token, data):
+def update_profile(token, data, expires_at):
     if "profile" not in data:
         raise Problem(400, "Informe os dados a salvar.")
     profile = data["profile"]
@@ -101,11 +105,12 @@ def update_profile(token, data):
     address = profile.get("address", "")
     if not valid_text(address, 240):
         raise Problem(400, "Use até 240 caracteres para o endereço.")
+    if not expires_at:
+        raise Problem(403, "Ative o preenchimento automático para salvar seus dados.")
     address = address.strip()
     if not load_profile(token):
         token = secrets.token_urlsafe(32)
-    expires_at = datetime.now(timezone.utc) + timedelta(seconds=PROFILE_LIFETIME)
-    db.save_profile(profile_key(token), name, address, expires_at.isoformat())
+    db.save_profile(profile_key(token), name, address, expires_at)
     return {"name": name, "address": address}, token
 
 
@@ -424,8 +429,9 @@ class Handler(SimpleHTTPRequestHandler):
     def json_response(self, status, data, cookie=None, retry_after=None):
         raw = json.dumps(data, ensure_ascii=False).encode()
         self.send_response(status)
-        if cookie is not None:
-            self.send_header("Set-Cookie", cookie)
+        for value in cookie if isinstance(cookie, list) else [cookie]:
+            if value is not None:
+                self.send_header("Set-Cookie", value)
         if retry_after:
             self.send_header("Retry-After", str(retry_after))
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -521,32 +527,92 @@ class Handler(SimpleHTTPRequestHandler):
             return
         raise Problem(401, "Acesso exclusivo da equipe.")
 
+    def client_cookie(self, name, value, path, max_age=None):
+        cookie = f"{name}={value}; Path={path}; HttpOnly; SameSite=Lax"
+        if max_age is not None:
+            cookie += f"; Max-Age={max_age}"
+        return cookie + ("; Secure" if self.https() else "")
+
+    def privacy_choice(self):
+        token = self.cookie(PRIVACY_COOKIE)
+        if re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
+            row = db.privacy_choice(profile_key(token))
+            if row and row["version"] == PRIVACY_VERSION:
+                return row
+        return {}
+
+    @staticmethod
+    def remaining(choice):
+        expiry = datetime.fromisoformat(choice["expires_at"].replace("Z", "+00:00"))
+        return max(0, int((expiry - datetime.now(timezone.utc)).total_seconds()))
+
+    def privacy(self, method):
+        cookies = []
+        choice = self.privacy_choice()
+        if method == "POST":
+            self.rate_limit(privacy_limit)
+            data = self.input(limit=1024)
+            source = data.get("source")
+            if data.get("version") != PRIVACY_VERSION:
+                raise Problem(409, "As políticas mudaram. Atualize a página e revise suas escolhas.")
+            if (source not in ("notice", "settings", "profile", "checkout")
+                    or type(data.get("profile")) is not bool or type(data.get("history")) is not bool):
+                raise Problem(400, "Revise suas preferências de cookies.")
+            if source in ("profile", "checkout"):
+                # O formulário de dados só permite habilitar o preenchimento automático.
+                if not data["profile"]:
+                    raise Problem(400, "Confirme a opção de salvar os dados.")
+                data["history"] = choice.get("history", False)
+            token = self.cookie(PRIVACY_COOKIE) if choice else secrets.token_urlsafe(32)
+            choice = db.record_choice(profile_key(token), PRIVACY_VERSION, source,
+                                      data["profile"], data["history"])
+            cookies.append(self.client_cookie(PRIVACY_COOKIE, token, "/api", PROFILE_LIFETIME))
+            if not choice["profile"]:
+                previous = self.cookie(PROFILE_COOKIE)
+                if previous:
+                    db.delete_profile(profile_key(previous))
+                cookies.append(self.client_cookie(PROFILE_COOKIE, "", "/api/profile", 0))
+            if not choice["history"]:
+                cookies.append(self.client_cookie(HISTORY_COOKIE, "", "/api/orders", 0))
+        return self.json_response(200, {
+            "version": PRIVACY_VERSION, "decided": bool(choice),
+            "profile": choice.get("profile", False), "history": choice.get("history", False),
+            "savedAt": choice.get("created_at"), "expiresAt": choice.get("expires_at"),
+        }, cookies)
+
     def profile(self, method):
         token = self.cookie(PROFILE_COOKIE)
         if method == "GET":
-            return self.json_response(200, {"profile": load_profile(token)})
+            enabled = token and self.privacy_choice().get("profile")
+            return self.json_response(200, {"profile": load_profile(token) if enabled else None})
         self.rate_limit(profile_limit)
-        profile, token = update_profile(token, self.input(limit=4096))
-        max_age = PROFILE_LIFETIME if profile else 0
-        cookie = f"{PROFILE_COOKIE}={token}; Path=/api/profile; HttpOnly; SameSite=Lax; Max-Age={max_age}"
-        if self.https():
-            cookie += "; Secure"
+        data = self.input(limit=4096)
+        choice = self.privacy_choice() if data.get("profile") is not None else {}
+        expiry = choice.get("expires_at") if choice.get("profile") else None
+        profile, token = update_profile(token, data, expiry)
+        cookie = self.client_cookie(PROFILE_COOKIE, token, "/api/profile", self.remaining(choice) if profile else 0)
         return self.json_response(200, {"profile": profile}, cookie)
 
     def history_ids(self):
         parts = self.cookie(HISTORY_COOKIE).split(".")[:50]
         return [str(uuid.UUID(s)) for s in parts if re.fullmatch(r"[0-9a-f]{32}", s)]
 
-    def history_cookie(self, ids):
+    def history_cookie(self, ids, choice):
         recent = list(dict.fromkeys(ids + self.history_ids()))[:50]
         value = ".".join(uuid.UUID(order_id).hex for order_id in recent)
-        cookie = f"{HISTORY_COOKIE}={value}; Path=/api/orders; HttpOnly; SameSite=Lax; Max-Age={PROFILE_LIFETIME}"
-        return cookie + ("; Secure" if self.https() else "")
+        return self.client_cookie(HISTORY_COOKIE, value, "/api/orders", self.remaining(choice))
 
     def history(self, method):
+        choice = self.privacy_choice()
         if method == "GET":
-            rows = db.history(self.history_ids())
+            ids = self.history_ids() if choice.get("history") else []
+            current = self.cookie(CURRENT_COOKIE)
+            if re.fullmatch(r"[0-9a-f]{32}", current):
+                ids.insert(0, str(uuid.UUID(current)))
+            rows = db.history(list(dict.fromkeys(ids))[:50]) if ids else []
             return self.json_response(200, {"orders": [order_summary(row) for row in rows]})
+        if not choice.get("history"):
+            raise Problem(403, "Ative o histórico para lembrar pedidos neste navegador.")
         # Migração dos recibos antigos. Aceitar exclusivamente identificadores privados.
         ids = self.input(limit=4096).get("ids")
         if not isinstance(ids, list) or not 1 <= len(ids) <= 50 or not all(
@@ -554,7 +620,7 @@ class Handler(SimpleHTTPRequestHandler):
             for value in ids
         ):
             raise Problem(400, "Histórico inválido.")
-        return self.json_response(200, {"ok": True}, self.history_cookie(ids))
+        return self.json_response(200, {"ok": True}, self.history_cookie(ids, choice))
 
     def route(self, method):
         parts = urlsplit(self.path)
@@ -563,6 +629,8 @@ class Handler(SimpleHTTPRequestHandler):
         # A operadora chama os webhooks com assinatura. O retorno é uma navegação externa.
         if path not in ("/api/pagbank", "/api/payments/webhook", "/api/payments/return"):
             self.check_origin()
+        if path == "/api/profile/privacy":
+            return self.privacy(method)
         if path == "/api/profile":
             return self.profile(method)
         if method == "GET" and path == "/api/config":
@@ -575,8 +643,15 @@ class Handler(SimpleHTTPRequestHandler):
             return self.json_response(200, {"received": True})
         if method == "POST" and path == "/api/orders":
             self.rate_limit(order_limit)
-            order = create_order(self.input())
-            return self.json_response(201, order, self.history_cookie([order["orderId"]]))
+            data = self.input()
+            choice = self.privacy_choice()
+            order = create_order(data)
+            # O recibo atual continua acessível durante a sessão mesmo sem histórico.
+            current = uuid.UUID(order["orderId"]).hex
+            cookies = [self.client_cookie(CURRENT_COOKIE, current, "/api/orders")]
+            if choice.get("history"):
+                cookies.append(self.history_cookie([order["orderId"]], choice))
+            return self.json_response(201, order, cookies)
         if path == "/api/orders/history":
             return self.history(method)
         if method == "GET" and re.fullmatch(r"/api/orders/[0-9a-f-]{36}", path):
@@ -656,6 +731,15 @@ def show_order(order):
         print(f"  Troco para {money(order['changeFor'])}")
 
 
+def clean_expired_data():
+    while True:
+        try:
+            db.clear_expired_profiles()
+        except StorageError:
+            print("Não foi possível limpar os dados expirados. Nova tentativa em uma hora.", flush=True)
+        threading.Event().wait(3600)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", nargs="?", choices=("servir", "pendentes", "confirmar", "cozinha"), default="servir")
@@ -663,7 +747,7 @@ def main():
     parser.add_argument("--port", type=int, default=int(os.getenv("PORT", "3000")))
     args = parser.parse_args()
     if args.action == "servir":
-        db.clear_expired_profiles()
+        threading.Thread(target=clean_expired_data, daemon=True).start()
         server = ThreadingHTTPServer(("0.0.0.0", args.port), Handler)
         print(f"Cardápio disponível na porta {server.server_port}.", flush=True)
         server.serve_forever()

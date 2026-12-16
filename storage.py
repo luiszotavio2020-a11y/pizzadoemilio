@@ -75,6 +75,21 @@ class Supabase:
 
     def clear_expired_profiles(self):
         self.request("customers", {"expires_at": "lte.now"}, "DELETE", prefer="return=minimal")
+        self.request("privacy_choices", {"expires_at": "lte.now"}, "DELETE", prefer="return=minimal")
+
+    def privacy_choice(self, browser_hash):
+        rows = self.request("privacy_choices", {
+            "select": "version,profile,history,created_at,expires_at",
+            "browser_hash": "eq." + browser_hash,
+            "expires_at": "gt.now", "order": "id.desc", "limit": 1,
+        })
+        return rows[0] if rows else None
+
+    def record_choice(self, browser_hash, version, source, profile, history):
+        return self.request("privacy_choices", method="POST", data={
+            "browser_hash": browser_hash, "sandbox": self.sandbox, "version": version,
+            "source": source, "profile": profile, "history": history,
+        })[0]
 
     def order(self, column, value):
         rows = self.request("orders", {column: f"eq.{value}", "limit": 1})

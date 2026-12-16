@@ -8,6 +8,7 @@ import secrets
 import threading
 import unittest
 import uuid
+from datetime import datetime, timedelta, timezone
 from http.server import ThreadingHTTPServer
 from unittest.mock import Mock, patch
 
@@ -140,25 +141,89 @@ class SecurityTests(unittest.TestCase):
         self.request("/api/profile", {"data": "x" * 4096}, status=413)
         self.assertEqual(self.db.mock_calls, [])
 
+    def privacy(self, profile=False, history=False, cookies="", source="settings"):
+        expiry = (datetime.now(timezone.utc) + timedelta(days=180)).isoformat()
+        choice = {"version": server.PRIVACY_VERSION, "profile": profile, "history": history}
+        self.db.record_choice.return_value = {**choice, "created_at": server.now(), "expires_at": expiry}
+        headers, body = self.request("/api/profile/privacy", {**choice, "source": source},
+                                     {"Cookie": cookies})
+        self.db.privacy_choice.return_value = self.db.record_choice.return_value
+        self.assertTrue(body["decided"])
+        self.assertNotIn("browser_hash", body)
+        return headers.get_all("Set-Cookie")
+
+    def test_optional_cookies_require_a_choice(self):
+        headers, state = self.request("/api/profile/privacy")
+        self.assertNotIn("Set-Cookie", headers)
+        self.assertFalse(state["decided"] or state["history"] or state["profile"])
+        oid = uuid.uuid4()
+        old = {"Cookie": f"emilio_cliente=antigo; emilio_pedidos={oid.hex}"}
+        self.assertIsNone(self.request("/api/profile", headers=old)[1]["profile"])
+        self.assertEqual(self.request("/api/orders/history", headers=old)[1]["orders"], [])
+        self.request("/api/profile", {"profile": {"name": "Exemplo"}}, old, status=403)
+        self.request("/api/orders/history", {"ids": [str(oid)]}, old, status=403)
+        self.assertEqual(self.db.mock_calls, [])
+        with patch.object(server, "create_order", return_value={"orderId": str(oid)}):
+            headers, _ = self.request("/api/orders", {}, old, status=201)
+        self.assertEqual(len(headers.get_all("Set-Cookie")), 1)
+        self.assertIn("emilio_atual=", headers["Set-Cookie"])
+        self.assertNotIn("Max-Age", headers["Set-Cookie"])
+
+    def test_consent_is_versioned_and_explicit(self):
+        path = "/api/profile/privacy"
+        data = {"version": server.PRIVACY_VERSION, "source": "notice", "history": False, "profile": False}
+        self.request(path, {**data, "version": "antiga"}, status=409)
+        self.request(path, {**data, "history": "false"}, status=400)
+        self.request(path, data, {"Origin": "https://outra.example"}, status=403)
+        self.db.record_choice.assert_not_called()
+        first = self.privacy()[0]
+        self.assertIn("HttpOnly", first)
+        self.assertIn("Max-Age=15552000", first)
+        key = first.split(";")[0].split("=")[1]
+        self.db.record_choice.assert_called_once_with(server.profile_key(key), server.PRIVACY_VERSION,
+                                                      "settings", False, False)
+        for prior in (None, {**data, "profile": True, "version": "antiga"}):
+            self.db.privacy_choice.return_value = prior
+            self.assertFalse(self.request(path, headers={"Cookie": first.split(";")[0]})[1]["decided"])
+
+    def test_profile_opt_in_and_withdrawal(self):
+        choice = self.privacy(profile=True, source="checkout")[0].split(";")[0]
+        data = {"profile": {"name": "Exemplo", "address": "Rua de teste"}}
+        headers, _ = self.request("/api/profile", data, {"Cookie": choice})
+        self.db.save_profile.assert_called_once()
+        token = headers["Set-Cookie"].split(";")[0]
+        first = choice + "; " + token
+        self.db.profile.return_value = data["profile"]
+        self.assertEqual(self.request("/api/profile", headers={"Cookie": first})[1], data)
+        self.request("/api/orders/history", {"ids": [str(uuid.uuid4())]}, {"Cookie": first}, status=403)
+        revoked = self.privacy(cookies=first)
+        self.assertTrue(any("emilio_cliente=" in v and "Max-Age=0" in v for v in revoked))
+        self.assertTrue(any("emilio_pedidos=" in v and "Max-Age=0" in v for v in revoked))
+        self.db.delete_profile.assert_called_once_with(server.profile_key(token.split("=")[1]))
+        self.assertIsNone(self.request("/api/profile", headers={"Cookie": first})[1]["profile"])
+        self.request("/api/profile", data, {"Cookie": first}, status=403)
+
     def test_order_history_uses_private_cookie_and_returns_only_summaries(self):
         oid = str(uuid.uuid4())
+        consent = self.privacy(history=True)[0].split(";")[0]
+        auth = {"Cookie": consent}
         with patch.object(server, "create_order", return_value={"orderId": oid}):
-            headers, _ = self.request("/api/orders", {}, status=201)
-        cookie = headers["Set-Cookie"]
+            headers, _ = self.request("/api/orders", {}, auth, status=201)
+        cookie = next(v for v in headers.get_all("Set-Cookie") if v.startswith("emilio_pedidos="))
         self.assertIn("HttpOnly", cookie)
         self.assertIn("Path=/api/orders", cookie)
         self.db.history.return_value = [{
             "id": oid, "number": 1, "name": "Exemplo", "checkout_url": "privado",
             "created_at": server.now(), "total": 3800, "paid_at": None, "collected_at": None,
         }]
-        _, data = self.request("/api/orders/history", headers={"Cookie": cookie.split(";")[0]})
+        _, data = self.request("/api/orders/history", headers={"Cookie": consent + "; " + cookie.split(";")[0]})
         self.db.history.assert_called_once_with([oid])
         self.assertEqual(set(data["orders"][0]), {
             "orderId", "number", "total", "createdAt", "status", "collectedAt",
         })
-        self.request("/api/orders/history", {"ids": ["inválido"]}, status=400)
-        migrated, _ = self.request("/api/orders/history", {"ids": [oid]})
-        self.assertEqual(migrated["Set-Cookie"], cookie)
+        self.request("/api/orders/history", {"ids": ["inválido"]}, auth, status=400)
+        migrated, _ = self.request("/api/orders/history", {"ids": [oid]}, auth)
+        self.assertEqual(migrated["Set-Cookie"].split(";")[0], cookie.split(";")[0])
 
     def test_server_calculates_total_and_protects_online_orders(self):
         data = {"requestId": str(uuid.uuid4()), "method": "pix", "name": "Exemplo",
