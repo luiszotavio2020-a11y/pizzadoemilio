@@ -2,6 +2,8 @@
 
 Cardápio com retirada no balcão, sacola e acompanhamento do pagamento. Os sabores, os ingredientes e os preços em centavos ficam em [public/menu.json](public/menu.json).
 
+Veja as [proteções baseadas nos guias da OWASP](SECURITY.md), os testes de segurança e os cuidados para publicação.
+
 ## Executar
 
 O servidor usa Python 3.10 ou superior e a Data API do Supabase. Configure o banco antes de executar `python3 server.py`. Abra [o cardápio local](http://localhost:3000). Use `--port` para escolher outra porta. Em produção, publique o servidor atrás de um proxy HTTPS.
@@ -42,7 +44,7 @@ PY
 
 O cliente pode salvar o nome e o endereço em **Meus dados** ou marcar **Lembrar meus dados neste navegador** ao finalizar o pedido. A opção **Excluir dados salvos** apaga o cadastro de preenchimento automático. O histórico de pedidos continua disponível. Como o atendimento está configurado para retirada no balcão, o endereço é opcional.
 
-O Supabase guarda o cadastro e o resumo criptográfico de um identificador aleatório. Um cookie HttpOnly identifica o navegador por 180 dias a partir da gravação. Outro navegador inicia com o formulário vazio.
+O Supabase guarda o cadastro e o resumo criptográfico de um identificador aleatório. Um cookie HttpOnly identifica o navegador por 180 dias a partir da gravação. Outro navegador inicia com o formulário vazio. Um segundo cookie HttpOnly guarda as referências dos últimos 50 pedidos por 180 dias. O conteúdo dos recibos vem do servidor. Limpar os cookies do site remove o acesso pelo navegador.
 
 ## Receber no balcão
 
@@ -58,7 +60,7 @@ export STAFF_TOKEN
 python3 server.py
 ```
 
-Mantenha **Pizza do Emílio** pressionado no rodapé por **6 segundos**. O usuário inicial é `admin`, configurável por `STAFF_USER`. Use como senha a chave definida em `STAFF_TOKEN`. O acesso dura até sair ou recarregar a página. [Abrir o painel local](http://localhost:3000/equipe.html)
+Mantenha **Pizza do Emílio** pressionado no rodapé por **6 segundos**. O usuário inicial é `admin`, configurável por `STAFF_USER`. Use como senha a chave definida em `STAFF_TOKEN`. O painel pede um novo login ao sair, recarregar, passar 15 minutos sem interação com a fila ou completar 8 horas de sessão. [Abrir o painel local](http://localhost:3000/equipe.html)
 
 1. Em **Pagamentos pendentes**, confira o número do pedido, o nome, o valor e a forma de pagamento.
 2. Para vendas no balcão, confirme o recebimento após conferir o dinheiro, o Pix ou a aprovação na Moderninha. Para pagamentos online, a operadora confirma o recebimento. Só então o pedido entra na **Fila da cozinha**.

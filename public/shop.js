@@ -55,7 +55,9 @@ async function api(path, options = {}) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 20000);
   try {
-    const result = await fetch(path, { ...options, cache: "no-store", signal: controller.signal });
+    const result = await fetch(path, {
+      ...options, cache: "no-store", redirect: "error", mode: "same-origin", signal: controller.signal,
+    });
     const data = await result.json().catch(() => ({}));
     if (!result.ok) throw new Error(data.error || "Não foi possível carregar o pedido. Tente novamente.");
     return data;
@@ -92,6 +94,8 @@ let customer = { name: "", address: "", method: "pix", change: "", remember: fal
 let profileReady;
 let savedProfile = null;
 let attempt = null;
+let historyReady;
+let attemptReady;
 
 function profileFields(values, checkout = false) {
   return `<label class="em-field" for="em-name">Nome
@@ -468,7 +472,62 @@ function saveOrder(order) {
   orders = [order, ...orders.filter((old) => old.orderId !== order.orderId)]
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
     .slice(0, 50);
-  save(store.orders, orders);
+}
+
+async function migrateHistory() {
+  const old = read(store.orders, null);
+  if (!Array.isArray(old)) return;
+  const ids = old
+    .map((row) => row?.orderId ?? row)
+    .filter((id) => typeof id === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id))
+    .slice(0, 50);
+  // Se estiver sem rede, guarde só as referências para concluir na próxima visita.
+  save(store.orders, ids);
+  if (ids.length) {
+    await api("/api/orders/history", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids }),
+    });
+  }
+  localStorage.removeItem(store.orders);
+}
+
+async function digest(id, value) {
+  const bytes = new TextEncoder().encode(id + value);
+  const hash = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function restoreAttempt() {
+  const saved = read(store.attempt, null);
+  if (!saved) return;
+  const { requestId, fingerprint } = saved;
+  if (typeof requestId === "string" && /^[a-f0-9-]{36}$/.test(requestId) && typeof fingerprint === "string") {
+    if (/^[a-f0-9]{64}$/.test(fingerprint)) {
+      attempt = { requestId, fingerprint };
+    } else if (fingerprint.startsWith("{") && crypto.subtle) {
+      // Um pedido enviado antes da atualização mantém a mesma chave de repetição.
+      attempt = { requestId, fingerprint: await digest(requestId, fingerprint) };
+    }
+  }
+  save(store.attempt, attempt);
+}
+
+async function checkoutId(payload) {
+  await attemptReady;
+  const raw = JSON.stringify(payload);
+  // Fora de um contexto seguro, mantenha a tentativa só na memória desta página.
+  if (!crypto.subtle) {
+    if (attempt?.raw !== raw) attempt = { raw, requestId: newId() };
+    return attempt.requestId;
+  }
+  if (!attempt || attempt.fingerprint !== (await digest(attempt.requestId, raw))) {
+    const requestId = newId();
+    attempt = { requestId, fingerprint: await digest(requestId, raw) };
+    save(store.attempt, attempt);
+  }
+  return attempt.requestId;
 }
 function clearOrderedItems(ordered) {
   restoreCart();
@@ -511,17 +570,14 @@ async function submitOrder(event) {
     items: cart.map(({ id, qty, note }) => ({ id, quantity: qty, note })),
     changeFor,
   };
-  const fingerprint = JSON.stringify(payload);
-  if (!attempt || attempt.fingerprint !== fingerprint) {
-    attempt = { fingerprint, requestId: newId() };
-    save(store.attempt, attempt);
-  }
   checkoutBusy = true;
   const submit = form.querySelector('[type="submit"]');
   for (const control of form.elements) control.disabled = true;
   form.setAttribute("aria-busy", "true");
   submit.querySelector("span").textContent = "Registrando pedido…";
   try {
+    const requestId = await checkoutId(payload);
+    await historyReady;
     const address = fields.get("address").trim();
     if (fields.has("remember") && (name !== savedProfile?.name || address !== savedProfile?.address)) {
       await saveProfile({ name, address });
@@ -529,7 +585,7 @@ async function submitOrder(event) {
     const order = await api("/api/orders", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...payload, requestId: attempt.requestId }),
+      body: JSON.stringify({ ...payload, requestId }),
     });
     saveOrder(order);
     useProfile(savedProfile);
@@ -643,42 +699,42 @@ function renderOrders() {
     `${header("Meus pedidos")}${orders.length ? `<div class="em-scroll em-orders">${rows}</div>` : emptyState("receipt", "Seus pedidos ficam aqui", "Depois de pedir, acompanhe aqui a confirmação do pagamento.")}`,
   );
 }
-export function openOrders() {
+export async function openOrders() {
   if (checkoutBusy) return;
-  renderOrders();
-  const pending = orders.filter((order) => !order.collectedAt).slice(0, 8);
-  Promise.allSettled(
-    pending.map(async (old) => {
-      const updated = await api(`/api/orders/${encodeURIComponent(old.orderId)}`);
-      const changed = old.status !== updated.status || old.collectedAt !== updated.collectedAt;
-      saveOrder(updated);
-      return changed;
-    }),
-  ).then((results) => {
-    if (
-      results.some((result) => result.status === "fulfilled" && result.value) &&
-      dialog.open &&
-      flow === "orders"
-    )
-      renderOrders();
-  });
-}
-async function openReturnedOrder(id) {
-  const old = orders.find((order) => order.orderId === id);
-  if (old) renderReceipt(old);
+  if (orders.length) renderOrders();
   else
     show(
-      "return",
+      "orders",
       "drawer",
-      `${header("Acompanhar pedido")}<div class="em-empty"><p>Consultando o pagamento…</p></div>`,
+      header("Meus pedidos") + '<div class="em-fields" role="status">Consultando pedidos…</div>',
     );
+  try {
+    await historyReady;
+    const result = await api("/api/orders/history");
+    if (!dialog.open || flow !== "orders") return;
+    // Preserve os recibos desta aba se o navegador tiver bloqueado os cookies.
+    for (const summary of result.orders) saveOrder(summary);
+    renderOrders();
+  } catch (error) {
+    if (dialog.open && flow === "orders")
+      show("orders", "drawer", header("Meus pedidos") +
+        `<div class="em-empty"><p role="alert">${html(error.message)}</p><button type="button" class="em-button" data-shop="orders">Tentar novamente</button></div>`);
+  }
+}
+async function openReturnedOrder(id) {
+  show(
+    "return",
+    "drawer",
+    `${header("Acompanhar pedido")}<div class="em-empty"><p>Consultando o pedido…</p></div>`,
+  );
+  activeReceipt = id;
   try {
     const order = await api(`/api/orders/${encodeURIComponent(id)}`);
     saveOrder(order);
-    if (dialog.open && (flow === "return" || (flow === "receipt" && activeReceipt === id)))
+    if (dialog.open && flow === "return" && activeReceipt === id)
       renderReceipt(order);
   } catch (error) {
-    if (dialog.open && flow === "return")
+    if (dialog.open && flow === "return" && activeReceipt === id)
       show(
         "return",
         "drawer",
@@ -748,10 +804,7 @@ function clickAction(event) {
       openOrders();
       break;
     case "receipt":
-      if (orders[index]) {
-        renderReceipt(orders[index]);
-        refreshReceipt(false);
-      }
+      if (orders[index]) openReturnedOrder(orders[index].orderId);
       break;
     case "refresh":
       refreshReceipt(true);
@@ -784,13 +837,8 @@ export function initShop(menu, callbacks = {}) {
   catalog = new Map(menu.map((item) => [item.id, item]));
   hooks = callbacks;
   restoreCart();
-  const previousOrders = read(store.orders, []);
-  orders = Array.isArray(previousOrders)
-    ? previousOrders.filter(
-        (row) => row?.orderId && Array.isArray(row.items) && Number.isFinite(Date.parse(row.createdAt)),
-      )
-    : [];
-  attempt = read(store.attempt, null);
+  historyReady = migrateHistory().catch(() => {});
+  attemptReady = restoreAttempt().catch(() => save(store.attempt, null));
   hooks.onCartChange?.(snapshot());
   if (dialog) return;
   dialog = document.createElement("dialog");
@@ -833,15 +881,13 @@ export function initShop(menu, callbacks = {}) {
       if (dialog.open && flow === "cart") renderCart();
       if (dialog.open && flow === "checkout") cart.length ? renderCheckout() : openCart();
     }
-    if (event.key === store.orders) {
-      const saved = read(store.orders, []);
-      if (Array.isArray(saved)) orders = saved;
-      if (dialog.open && flow === "orders") renderOrders();
-    }
   });
   const locationUrl = new URL(window.location.href);
-  const returning = locationUrl.searchParams.get("pedido");
+  const hash = new URLSearchParams(locationUrl.hash.slice(1));
+  const returning = hash.get("pedido") || locationUrl.searchParams.get("pedido");
   if (returning && /^[0-9a-f-]{36}$/i.test(returning)) {
+    hash.delete("pedido");
+    locationUrl.hash = hash.toString();
     locationUrl.searchParams.delete("pedido");
     history.replaceState(history.state, "", locationUrl);
     openReturnedOrder(returning);

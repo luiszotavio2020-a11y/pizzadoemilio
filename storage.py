@@ -5,7 +5,9 @@ import os
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+from urllib.request import Request
+
+from security import api_open
 
 
 class StorageError(Exception):
@@ -46,7 +48,7 @@ class Supabase:
         body = json.dumps(data).encode() if data is not None else None
         request = Request(url, data=body, method=method, headers={**self.headers, "Prefer": prefer})
         try:
-            with urlopen(request, timeout=9) as response:
+            with api_open(request, timeout=9) as response:
                 raw = response.read()
                 return json.loads(raw) if raw else []
         except HTTPError as exc:
@@ -77,6 +79,16 @@ class Supabase:
     def order(self, column, value):
         rows = self.request("orders", {column: f"eq.{value}", "limit": 1})
         return rows[0] if rows else None
+
+    def history(self, ids):
+        if not ids:
+            return []
+        return self.request("orders", {
+            "select": "id,number,created_at,total,paid_at,collected_at",
+            "id": "in.(" + ",".join(ids) + ")",
+            "order": "created_at.desc",
+            "limit": 50,
+        })
 
     def create_order(self, values):
         # A restrição UNIQUE mantém o mesmo pedido em tentativas simultâneas.

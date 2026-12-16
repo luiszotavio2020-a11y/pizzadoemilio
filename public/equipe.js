@@ -19,7 +19,8 @@ const dateTime = new Intl.DateTimeFormat("pt-BR", {
   minute: "2-digit",
 });
 const methods = { pix: "Pix", cash: "Dinheiro", credit: "Cartão de crédito", debit: "Cartão de débito" };
-let token = "";
+let csrf = "";
+let idleTimer;
 let list = "pending";
 let revision = 0;
 let lastData = "";
@@ -42,10 +43,12 @@ function reset() {
   revision++;
   activeRequest?.abort();
   activeRequest = null;
-  token = "";
+  clearTimeout(idleTimer);
+  csrf = "";
   tokenInput.value = "";
   action = null;
   if (dialog.open) dialog.close();
+  byId("confirm-info").textContent = "";
   orders.replaceChildren();
   feedback.textContent = "";
   lastData = "";
@@ -57,16 +60,30 @@ function reset() {
   tokenInput.focus();
 }
 
+function signOut() {
+  if (csrf) request("logout", { method: "POST", keepalive: true }).catch(() => {});
+  reset();
+}
+
+function restartIdleTimer() {
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => {
+    signOut();
+    errorText("login-error", "Sessão encerrada por inatividade. Entre novamente.");
+  }, 15 * 60 * 1000);
+}
+
 async function request(path, options = {}) {
   const response = await fetch("/api/staff/" + path, {
     ...options,
-    headers: { Authorization: "Basic " + token },
+    headers: { ...options.headers, ...(csrf && { "X-CSRF-Token": csrf }) },
     cache: "no-store",
-    credentials: "omit",
+    credentials: "same-origin",
     redirect: "error",
   });
   if (response.status === 401 || response.status === 403) {
-    throw Object.assign(new Error("Confira o usuário e a senha."), { auth: true });
+    const message = path === "login" ? "Confira o usuário e a senha." : "Sessão encerrada. Entre novamente.";
+    throw Object.assign(new Error(message), { auth: true });
   }
   if (!response.ok) {
     const message = await response.json().catch(() => ({}));
@@ -138,14 +155,18 @@ function orderCard(order) {
 }
 
 async function load(manual = false) {
-  if (!token) return;
+  if (!csrf) return;
+  if (manual) restartIdleTimer();
   activeRequest?.abort();
   const controller = new AbortController();
   activeRequest = controller;
   const current = ++revision;
   if (manual) feedback.textContent = "Atualizando…";
   try {
-    const { orders: rows, sandbox } = await request(list, { signal: controller.signal });
+    const { orders: rows, sandbox } = await request(list, {
+      signal: controller.signal,
+      headers: manual ? {} : { "X-Emilio-Poll": "1" },
+    });
     if (current !== revision) return;
     login.hidden = true;
     logout.hidden = false;
@@ -192,20 +213,34 @@ function selectList(value) {
   load(true);
 }
 
-window.addEventListener("pagehide", reset);
-loginForm.addEventListener("submit", (event) => {
+window.addEventListener("pagehide", signOut);
+loginForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (!username.value.trim() || !tokenInput.value) {
     errorText("login-error", "Preencha o usuário e a senha.");
     return;
   }
-  const credentials = new TextEncoder().encode(username.value.trim() + ":" + tokenInput.value);
-  token = btoa(String.fromCharCode(...credentials));
   errorText("login-error");
   loginForm.querySelector("button").disabled = true;
-  selectList("pending");
+  const current = ++revision;
+  const pending = request("login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username: username.value.trim(), password: tokenInput.value }),
+  });
+  tokenInput.value = "";
+  try {
+    const result = await pending;
+    if (current !== revision) return;
+    csrf = result.csrf;
+    selectList("pending");
+  } catch (error) {
+    if (current !== revision) return;
+    reset();
+    errorText("login-error", error instanceof TypeError ? "Sem conexão com o servidor." : error.message);
+  }
 });
-logout.addEventListener("click", reset);
+logout.addEventListener("click", signOut);
 for (const tab of tabs) tab.addEventListener("click", () => selectList(tab.dataset.list));
 refresh.addEventListener("click", () => load(true));
 byId("cancel").addEventListener("click", () => dialog.close());
@@ -234,8 +269,8 @@ approve.addEventListener("click", async () => {
     return;
   }
   if (action === current) dialog.close();
-  if (token) await load(true);
+  if (csrf) await load(true);
 });
 setInterval(() => {
-  if (token && !board.hidden && !document.hidden && !dialog.open && !activeRequest) load();
+  if (csrf && !board.hidden && !document.hidden && !dialog.open && !activeRequest) load();
 }, 15000);

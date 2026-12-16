@@ -1,0 +1,3 @@
+[submodule "docs/OWASP-CheatSheetSeries"]
+	path = docs/OWASP-CheatSheetSeries
+	url = https://github.com/OWASP/CheatSheetSeries.git

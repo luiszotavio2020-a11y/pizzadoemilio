@@ -1,7 +1,6 @@
 """Cardápio, pedidos e confirmação de pagamentos da Pizza do Emílio."""
 
 import argparse
-import base64
 import hashlib
 import hmac
 import json
@@ -17,7 +16,9 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlencode, urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import Request
+
+from security import RateLimit, StaffSessions, api_open, invalid_number, unique_fields, valid_text
 
 from storage import StorageError, Supabase, load_environment
 
@@ -40,15 +41,22 @@ MP_TOKEN = os.getenv("MERCADO_PAGO_ACCESS_TOKEN", "")
 MP_SECRET = os.getenv("MERCADO_PAGO_WEBHOOK_SECRET", "")
 STAFF_TOKEN = os.getenv("STAFF_TOKEN", "")
 STAFF_USER = os.getenv("STAFF_USER", "admin")
+STAFF_COOKIE = "emilio_equipe"
+sessions = StaffSessions()
+login_limit = RateLimit(5)
+order_limit = RateLimit(30)
+profile_limit = RateLimit(30)
 PROFILE_COOKIE = "emilio_cliente"
 PROFILE_LIFETIME = 180 * 24 * 60 * 60
+HISTORY_COOKIE = "emilio_pedidos"
 CHECKOUT_LOCKS = [threading.Lock() for _ in range(64)]
 
 
 class Problem(Exception):
-    def __init__(self, status, message):
+    def __init__(self, status, message, retry_after=None):
         super().__init__(message)
         self.status = status
+        self.retry_after = retry_after
 
 
 def now():
@@ -91,7 +99,7 @@ def update_profile(token, data):
         raise Problem(400, "Confira seus dados.")
     name = required_text(profile.get("name"), 80, "Informe seu nome.")
     address = profile.get("address", "")
-    if not isinstance(address, str) or len(address.strip()) > 240:
+    if not valid_text(address, 240):
         raise Problem(400, "Use até 240 caracteres para o endereço.")
     address = address.strip()
     if not load_profile(token):
@@ -102,7 +110,7 @@ def update_profile(token, data):
 
 
 def required_text(value, length, message):
-    if not isinstance(value, str) or not value.strip() or len(value.strip()) > length:
+    if not valid_text(value, length) or not value.strip():
         raise Problem(400, message)
     return value.strip()
 
@@ -130,7 +138,7 @@ def order_input(data):
         if type(quantity) is not int or not 1 <= quantity <= 99:
             raise Problem(400, "Escolha uma quantidade entre 1 e 99.")
         note = item.get("note", "")
-        if not isinstance(note, str) or len(note.strip()) > 250:
+        if not valid_text(note, 250):
             raise Problem(400, "Use até 250 caracteres na observação.")
         lines.append({
             "id": product["id"], "name": product["name"], "price": product["price"],
@@ -149,13 +157,20 @@ def order_input(data):
     return request_id, name, method, lines, total, change_for, fingerprint
 
 
+def order_summary(row):
+    return {
+        "orderId": row["id"], "number": f'{row["number"]:04d}', "total": row["total"],
+        "status": "paid" if row["paid_at"] else "pending", "createdAt": row["created_at"],
+        "collectedAt": row["collected_at"],
+    }
+
+
 def public_order(row):
     return {
-        "orderId": row["id"], "number": f'{row["number"]:04d}', "name": row["name"],
-        "method": row["method"], "channel": row["channel"], "total": row["total"],
+        **order_summary(row), "name": row["name"],
+        "method": row["method"], "channel": row["channel"],
         "provider": row["provider"], "sandbox": SANDBOX,
-        "status": "paid" if row["paid_at"] else "pending", "items": row["items"],
-        "createdAt": row["created_at"], "changeFor": row["change_for"], "collectedAt": row["collected_at"],
+        "items": row["items"], "changeFor": row["change_for"],
         "checkoutUrl": None if row["paid_at"] else row["checkout_url"],
     }
 
@@ -177,7 +192,7 @@ def payment_request(url, token, body=None, request_id=None):
         headers["X-Idempotency-Key"] = request_id
     request = Request(url, data=json.dumps(body).encode() if body is not None else None, headers=headers)
     try:
-        with urlopen(request, timeout=12) as response:
+        with api_open(request, timeout=12) as response:
             result = json.load(response)
             if not isinstance(result, dict):
                 raise ValueError()
@@ -344,7 +359,7 @@ def verify_notification(headers, query):
     manifest = f"id:{payment_id.lower()};request-id:{request_id};ts:{timestamp};"
     signature = hmac.new(MP_SECRET.encode(), manifest.encode(), hashlib.sha256).hexdigest()
     if (not re.fullmatch(r"[0-9]{1,30}", payment_id) or not timestamp or not request_id
-        or not hmac.compare_digest(signature, fields.get("v1", ""))):
+        or not hmac.compare_digest(signature.encode(), fields.get("v1", "").encode())):
         raise Problem(401, "Notificação inválida.")
     return payment_id
 
@@ -370,8 +385,13 @@ def staff_list(kitchen, include_online=False):
 
 
 class Handler(SimpleHTTPRequestHandler):
+    timeout = 15
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(PUBLIC), **kwargs)
+
+    def version_string(self):
+        return "Cardapio"
 
     def log_request(self, code="-", size="-"):
         # URLs de acompanhamento contêm uma chave privada de acesso ao pedido.
@@ -381,72 +401,168 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_error(404)
         return None
 
+    def https(self):
+        return BASE_URL.startswith("https://") or self.headers.get("X-Forwarded-Proto") == "https"
+
     def end_headers(self):
+        self.send_header("Content-Security-Policy", (
+            "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; "
+            "font-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; "
+            "base-uri 'none'; form-action 'none'"
+        ))
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Content-Type-Options", "nosniff")
-        if self.path.startswith("/api/"):
+        if hasattr(self, "headers") and self.https():
+            self.send_header("Strict-Transport-Security", "max-age=31536000")
+        if getattr(self, "path", "").startswith(("/api/", "/equipe")):
             self.send_header("Cache-Control", "no-store")
         super().end_headers()
 
-    def json_response(self, status, data, cookie=None):
+    def json_response(self, status, data, cookie=None, retry_after=None):
         raw = json.dumps(data, ensure_ascii=False).encode()
         self.send_response(status)
         if cookie is not None:
             self.send_header("Set-Cookie", cookie)
+        if retry_after:
+            self.send_header("Retry-After", str(retry_after))
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
         self.wfile.write(raw)
 
-    def input(self, pagbank=False):
-        if self.headers.get_content_type() != "application/json":
+    def input(self, pagbank=False, limit=100_000):
+        if len(self.headers.get_all("Content-Type", [])) != 1 or self.headers.get_content_type() != "application/json":
             raise Problem(415, "Envie os dados em JSON.")
         try:
-            length = int(self.headers.get("Content-Length", "0"))
-            if not 1 <= length <= 100_000:
-                raise Problem(400, "Dados do pedido inválidos.")
+            lengths = self.headers.get_all("Content-Length", [])
+            if "Transfer-Encoding" in self.headers or len(lengths) != 1 or not lengths[0].isdigit():
+                raise Problem(400, "Tamanho da solicitação inválido.")
+            length = int(lengths[0])
+            if length > limit:
+                raise Problem(413, "Dados acima do tamanho permitido.")
             raw = self.rfile.read(length)
+            if not raw or len(raw) != length:
+                raise Problem(400, "Dados do pedido inválidos.")
             if pagbank:
                 signature = hashlib.sha256(PAGBANK_TOKEN.encode() + b"-" + raw).hexdigest()
                 received = self.headers.get("x-authenticity-token", "")
                 if not PAGBANK_TOKEN or not hmac.compare_digest(signature.encode(), received.encode()):
                     raise Problem(401, "Notificação inválida.")
-            data = json.loads(raw)
-        except (ValueError, UnicodeError):
+            data = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_fields, parse_constant=invalid_number)
+        except (ValueError, RecursionError):
             raise Problem(400, "Dados do pedido inválidos.")
         if not isinstance(data, dict):
             raise Problem(400, "Dados do pedido inválidos.")
         return data
 
-    def require_staff(self):
-        supplied = self.headers.get("Authorization", "")
-        expected = b"Bearer " + STAFF_TOKEN.encode()
-        if supplied.startswith("Basic "):
-            credentials = f"{STAFF_USER}:{STAFF_TOKEN}".encode()
-            expected = b"Basic " + base64.b64encode(credentials)
-        if not STAFF_TOKEN or not secrets.compare_digest(supplied.encode(), expected):
-            raise Problem(401, "Acesso exclusivo da equipe.")
-
-    def profile(self, method):
+    def cookie(self, name):
         cookies = SimpleCookie()
         try:
             cookies.load(self.headers.get("Cookie", ""))
         except CookieError:
-            cookies.clear()
-        token = cookies[PROFILE_COOKIE].value if PROFILE_COOKIE in cookies else ""
+            return ""
+        return cookies[name].value if name in cookies else ""
+
+    def check_origin(self):
+        site = self.headers.get("Sec-Fetch-Site")
+        origins = self.headers.get_all("Origin", [])
+        scheme = "https" if self.https() else "http"
+        expected = BASE_URL or f"{scheme}://{self.headers.get('Host', '')}"
+        if ((site and site != "same-origin") or len(origins) > 1
+                or (origins and origins[0].lower() != expected.lower())):
+            raise Problem(403, "Origem da solicitação não permitida.")
+
+    def rate_limit(self, limiter, *, success=False):
+        wait = limiter.check(self.client_address[0], success=success)
+        if wait:
+            raise Problem(429, f"Muitas tentativas. Tente de novo em {wait} s.", wait)
+
+    def staff_cookie(self, token):
+        cookie = f"{STAFF_COOKIE}={token}; Path=/api/staff; HttpOnly; SameSite=Strict"
+        if not token:
+            cookie += "; Max-Age=0"
+        return cookie + ("; Secure" if self.https() else "")
+
+    def login(self):
+        data = self.input(limit=4096)
+        username, password = data.get("username"), data.get("password")
+        valid = False
+        if STAFF_TOKEN and isinstance(username, str) and isinstance(password, str):
+            try:
+                user_ok = secrets.compare_digest(username.encode(), STAFF_USER.encode())
+                password_ok = secrets.compare_digest(password.encode(), STAFF_TOKEN.encode())
+                valid = user_ok and password_ok
+            except UnicodeEncodeError:
+                pass
+        self.rate_limit(login_limit, success=valid)
+        if not valid:
+            raise Problem(401, "Confira o usuário e a senha.")
+        token, csrf = sessions.start(self.cookie(STAFF_COOKIE))
+        return self.json_response(200, {"csrf": csrf}, self.staff_cookie(token))
+
+    def require_staff(self, *, logout=False):
+        supplied = self.headers.get("Authorization", "")
+        if supplied and not logout:
+            # Integrações de servidor continuam usando Bearer. O painel usa uma sessão.
+            valid = bool(STAFF_TOKEN) and secrets.compare_digest(
+                supplied.encode(), b"Bearer " + STAFF_TOKEN.encode()
+            )
+            self.rate_limit(login_limit, success=valid)
+            if valid:
+                return
+        elif STAFF_TOKEN and sessions.authorize(
+            self.cookie(STAFF_COOKIE), self.headers.get("X-CSRF-Token", ""),
+            poll=self.command == "GET" and self.headers.get("X-Emilio-Poll") == "1",
+            logout=logout,
+        ):
+            return
+        raise Problem(401, "Acesso exclusivo da equipe.")
+
+    def profile(self, method):
+        token = self.cookie(PROFILE_COOKIE)
         if method == "GET":
             return self.json_response(200, {"profile": load_profile(token)})
-        profile, token = update_profile(token, self.input())
+        self.rate_limit(profile_limit)
+        profile, token = update_profile(token, self.input(limit=4096))
         max_age = PROFILE_LIFETIME if profile else 0
         cookie = f"{PROFILE_COOKIE}={token}; Path=/api/profile; HttpOnly; SameSite=Lax; Max-Age={max_age}"
-        if BASE_URL.startswith("https://") or self.headers.get("X-Forwarded-Proto") == "https":
+        if self.https():
             cookie += "; Secure"
         return self.json_response(200, {"profile": profile}, cookie)
+
+    def history_ids(self):
+        parts = self.cookie(HISTORY_COOKIE).split(".")[:50]
+        return [str(uuid.UUID(s)) for s in parts if re.fullmatch(r"[0-9a-f]{32}", s)]
+
+    def history_cookie(self, ids):
+        recent = list(dict.fromkeys(ids + self.history_ids()))[:50]
+        value = ".".join(uuid.UUID(order_id).hex for order_id in recent)
+        cookie = f"{HISTORY_COOKIE}={value}; Path=/api/orders; HttpOnly; SameSite=Lax; Max-Age={PROFILE_LIFETIME}"
+        return cookie + ("; Secure" if self.https() else "")
+
+    def history(self, method):
+        if method == "GET":
+            rows = db.history(self.history_ids())
+            return self.json_response(200, {"orders": [order_summary(row) for row in rows]})
+        # Migração dos recibos antigos. Aceitar exclusivamente identificadores privados.
+        ids = self.input(limit=4096).get("ids")
+        if not isinstance(ids, list) or not 1 <= len(ids) <= 50 or not all(
+            isinstance(value, str) and re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", value)
+            for value in ids
+        ):
+            raise Problem(400, "Histórico inválido.")
+        return self.json_response(200, {"ok": True}, self.history_cookie(ids))
 
     def route(self, method):
         parts = urlsplit(self.path)
         path = parts.path.rstrip("/")
         query = parse_qs(parts.query)
+        # A operadora chama os webhooks com assinatura. O retorno é uma navegação externa.
+        if path not in ("/api/pagbank", "/api/payments/webhook", "/api/payments/return"):
+            self.check_origin()
         if path == "/api/profile":
             return self.profile(method)
         if method == "GET" and path == "/api/config":
@@ -458,7 +574,11 @@ class Handler(SimpleHTTPRequestHandler):
             verify_pagbank(self.input(pagbank=True))
             return self.json_response(200, {"received": True})
         if method == "POST" and path == "/api/orders":
-            return self.json_response(201, create_order(self.input()))
+            self.rate_limit(order_limit)
+            order = create_order(self.input())
+            return self.json_response(201, order, self.history_cookie([order["orderId"]]))
+        if path == "/api/orders/history":
+            return self.history(method)
         if method == "GET" and re.fullmatch(r"/api/orders/[0-9a-f-]{36}", path):
             return self.json_response(200, public_order(find_order(path.rsplit("/", 1)[1])))
         if method == "POST" and path == "/api/payments/webhook":
@@ -479,11 +599,17 @@ class Handler(SimpleHTTPRequestHandler):
                         raise
                     # O webhook continua responsável pela conciliação se a operadora estiver indisponível.
             self.send_response(303)
-            self.send_header("Location", "/?" + urlencode({"pedido": order_id}))
+            # O fragmento fica no navegador, fora do próximo pedido HTTP.
+            self.send_header("Location", "/#" + urlencode({"pedido": order_id}))
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
         if path.startswith("/api/staff/"):
+            if method == "POST" and path == "/api/staff/login":
+                return self.login()
+            if method == "POST" and path == "/api/staff/logout":
+                self.require_staff(logout=True)
+                return self.json_response(200, {"ok": True}, self.staff_cookie(""))
             self.require_staff()
             if method == "GET" and path in ("/api/staff/pending", "/api/staff/kitchen"):
                 return self.json_response(200, {
@@ -501,7 +627,7 @@ class Handler(SimpleHTTPRequestHandler):
         try:
             self.route(method)
         except Problem as error:
-            self.json_response(error.status, {"error": str(error)})
+            self.json_response(error.status, {"error": str(error)}, retry_after=error.retry_after)
         except StorageError:
             self.json_response(503, {"error": "Não foi possível consultar o banco de dados. Tente de novo."})
         except (OSError, KeyError, TypeError, ValueError):
