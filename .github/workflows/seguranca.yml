@@ -1,0 +1,27 @@
+name: Segurança da aplicação
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verificacoes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: false
+      - name: Inspecionar o índice e o histórico
+        run: python3 scripts/check_secrets.py --history
+      - name: Testar o servidor com serviços simulados
+        run: python3 -m unittest discover -s tests
+      - name: Conferir o JavaScript
+        run: |
+          for file in public/*.js; do node --input-type=module --check < "$file" || exit 1; done
+          node --test tests/bag.test.mjs
