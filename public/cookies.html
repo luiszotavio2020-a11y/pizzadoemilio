@@ -22,7 +22,7 @@
     </header>
     <main>
       <h1>Termos de cookies</h1>
-      <p class="legal-version">Atualização de <time datetime="2026-12-15">15 de dezembro de 2026</time> · Versão 2026-12-15.2</p>
+      <p class="legal-version">Atualização de <time datetime="2026-12-17">17 de dezembro de 2026</time> · Preferências da versão 2026-12-15.2</p>
       <div class="legal-summary">
         <p>Você pode pedir usando só os essenciais. As opções de lembrar dados e histórico começam desligadas. Recusar os opcionais mantém a sacola, o checkout e o acompanhamento do pedido atual.</p>
         <button class="legal-button" type="button" data-preferences>Gerenciar preferências de cookies</button>
@@ -37,9 +37,9 @@
         <dt>Preferências · <code>emilio_privacidade</code></dt>
         <dd>Guarda uma chave aleatória por 180 dias a partir da sua escolha, inclusive quando você recusa. Permite aplicar e comprovar sua decisão. No banco ficam o resumo criptográfico da chave, a versão do aviso, a data, a origem e as opções escolhidas. Não incluímos nome, endereço ou IP nesse registro.</dd>
         <dt>Recibo atual · <code>emilio_atual</code></dt>
-        <dd>Guarda o identificador do último pedido feito durante a sessão do navegador. Permite retomar o acompanhamento após recarregar a página. Um novo pedido substitui o anterior.</dd>
+        <dd>Guarda uma autorização assinada para o último pedido, válida durante a sessão do navegador por até 24 horas. Permite retomar o acompanhamento após recarregar a página. Um novo pedido substitui o anterior.</dd>
         <dt>Sacola e tentativa de compra · <code>emilio.bag.v1</code> e <code>emilio.checkout.v1</code></dt>
-        <dd>Usamos o armazenamento de sessão da aba para manter produtos, quantidades e observações e para evitar pedidos duplicados. A tentativa guarda uma referência e um resumo criptográfico. Esses dados são removidos ao concluir a compra ou encerrar a sessão da aba. Alguns navegadores restauram sessões.</dd>
+        <dd>Usamos o armazenamento de sessão da aba para manter produtos e quantidades e evitar pedidos duplicados. As observações são salvas cifradas na aba. A chave fica separada no navegador (IndexedDB) até você limpar os dados do site. Se esse recurso estiver bloqueado, as observações ficam só na página aberta. A tentativa guarda uma referência e um resumo criptográfico. Esses dados são removidos ao concluir a compra ou encerrar a sessão da aba. Alguns navegadores restauram sessões.</dd>
         <dt>Painel da equipe · <code>emilio_equipe</code></dt>
         <dd>Usado somente após o login da equipe. A sessão é invalidada ao sair, após 15 minutos de inatividade ou ao completar 8 horas.</dd>
       </dl>
@@ -49,7 +49,7 @@
         <dt>Preenchimento automático · <code>emilio_cliente</code></dt>
         <dd>Ao salvar seus dados, o navegador recebe uma chave aleatória associada ao cadastro no servidor por até 180 dias. O cookie não contém nome, telefone ou endereço. Você também pode autorizar apenas essa finalidade marcando a opção de lembrar dados no formulário e salvando ou finalizando o pedido. A localização precisa de autorização separada a cada entrega e fica fora do cadastro.</dd>
         <dt>Histórico de pedidos · <code>emilio_pedidos</code></dt>
-        <dd>Guarda as referências privadas de até 50 pedidos por até 180 dias. Os recibos são consultados no servidor. Se já havia histórico de uma versão anterior, suas referências podem ser migradas quando você permitir essa opção.</dd>
+        <dd>Guarda as referências privadas de até 50 pedidos por até 180 dias. Os recibos são consultados no servidor. Por segurança, pedidos antigos sem autorização assinada não podem ser reabertos apenas pelo número. Nesses casos, procure a equipe.</dd>
       </dl>
       <p>Os cookies opcionais vencem, no máximo, com a autorização. Em aparelhos compartilhados, outras pessoas com acesso ao navegador podem ver os dados lembrados.</p>
 

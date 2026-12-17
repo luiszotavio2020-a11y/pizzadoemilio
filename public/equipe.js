@@ -173,10 +173,10 @@ function addDestination(card, order) {
   if (order.location) {
     const { latitude, longitude } = order.location;
     url = "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(latitude + "," + longitude);
-    const link = element("a", "Abrir no Google Maps");
-    link.href = url;
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
+    const link = element("button", "Abrir no Google Maps");
+    link.type = "button";
+    link.className = "secondary";
+    link.addEventListener("click", () => window.open(url, "_blank", "noopener,noreferrer"));
     const line = document.createElement("p");
     line.append(link);
     card.append(line);
@@ -311,7 +311,10 @@ async function load(manual = false) {
     board.hidden = false;
     tokenInput.value = "";
     errorText("board-error");
-    const data = list + JSON.stringify(rows);
+    // Somente o estado da fila pode mudar enquanto um pedido permanece nela.
+    const data = list + JSON.stringify(rows.map((row) => [
+      row.orderId, row.status, row.deliveryFee, row.hasLocation,
+    ]));
     if (data !== lastData) {
       lastData = data;
       if (rows.length) orders.replaceChildren(...rows.map(orderCard));

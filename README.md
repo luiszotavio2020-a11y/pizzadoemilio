@@ -2,7 +2,7 @@
 
 Cardápio com entrega ou retirada no balcão, sacola e acompanhamento do pagamento. O pedido mínimo de R$ 20,00 considera só os produtos, antes da entrega.
 
-Os produtos ficam em [public/menu.json](public/menu.json). Cada opção tem um `id` próprio e o preço em centavos em `price`. O valor riscado em `previousPrice` é opcional. A sacola, a cozinha e o recibo mostram o nome com a opção de tamanho, combo ou volume definida em `variant`. Para oferecer um sabor em dois tamanhos, mantenha o mesmo nome e a mesma indicação de meio a meio (`half`). Para incluir uma foto, salve o arquivo em `public/img` e informe o caminho em `image`, por exemplo `"/img/calabresa.webp"`. Sem esse campo, o produto aparece apenas com texto.
+Os produtos ficam em [public/menu.json](public/menu.json). Cada opção tem um `id` próprio e o preço em centavos em `price`. O valor riscado em `previousPrice` é opcional. A sacola, a cozinha e o recibo mostram o nome com a opção de tamanho, combo ou volume definida em `variant`. Para oferecer um sabor em dois tamanhos, mantenha o mesmo nome e a mesma indicação de meio a meio (`half`). Para incluir uma foto, salve o arquivo em `public/img`, autorize o nome em `public_files.py` e informe o caminho em `image`, por exemplo `"/img/calabresa.webp"`. Sem esse campo, o produto aparece apenas com texto.
 
 Veja as [proteções baseadas nos guias da OWASP](SECURITY.md), os testes de segurança e os cuidados para publicação.
 
@@ -20,39 +20,13 @@ O servidor usa Python 3.10 ou superior e a Data API do Supabase. Configure o ban
 
 Os pedidos ficam em `public.orders` e os cadastros em `public.customers`. As regras de segurança por linha (RLS) exigem uma credencial exclusiva do servidor, além da chave publicável do projeto. O navegador se comunica com o servidor Python.
 
-Para executar uma cópia do projeto com um banco já configurado, defina `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` e `PIZZA_DB_SECRET` nas variáveis de ambiente do serviço. Também é possível usar um arquivo `.env` ao lado de `server.py`, com um par `NOME=valor` por linha. O arquivo [de exemplo](.env.example) lista as opções. As variáveis do processo têm prioridade.
-
-Para configurar um banco novo:
-
-1. Execute os arquivos de [migração](supabase/migrations) no editor SQL do Supabase, na ordem dos nomes.
-2. Copie `.env.example` para `.env`. Preencha a URL e a chave publicável do projeto. Defina uma senha própria para o gestor em `STAFF_TOKEN`.
-3. Para gerar a credencial do servidor na cópia recém-criada, execute o comando abaixo na pasta do projeto. Ele grava o segredo no arquivo local e imprime o SQL com o hash.
-
-```sh
-python3 - <<'PY'
-import hashlib
-import secrets
-from pathlib import Path
-
-path = Path(".env")
-config = path.read_text()
-if "PIZZA_DB_SECRET=" not in config.splitlines():
-    raise SystemExit("Confira o campo PIZZA_DB_SECRET antes de prosseguir.")
-secret = secrets.token_hex(32)
-path.chmod(0o600)
-path.write_text(config.replace("PIZZA_DB_SECRET=", "PIZZA_DB_SECRET=" + secret))
-digest = hashlib.sha256(secret.encode()).hexdigest()
-print(f"insert into emilio_private.server_keys (digest) values (decode('{digest}', 'hex'));")
-PY
-```
-
-4. Execute o SQL impresso no editor do projeto Supabase e inicie o servidor. Salve um cadastro em **Meus dados** e recarregue a página para conferir o preenchimento.
+Antes de executar uma cópia, confira as [variáveis de ambiente](docs/ENVIRONMENT_VARIABLES.md) e siga a [implantação coordenada](docs/DEPLOYMENT_SECURITY.md). Em desenvolvimento use banco de teste, arquivo privado com permissão 600 e as quatro variáveis obrigatórias de banco e recibos. A última migração exige cadastrar resumos de credenciais separados para teste e produção. Chaves antigas sem ambiente ficam sem acesso. Nunca use credenciais reais na suíte de testes.
 
 ## Clientes que voltam
 
 O cliente pode salvar nome, telefone e endereço em **Meus dados** ou marcar **Lembrar meus dados neste navegador** ao finalizar o pedido. A opção **Excluir dados salvos** apaga o cadastro de preenchimento automático. O histórico de pedidos tem autorização própria. A localização nunca entra no cadastro.
 
-O Supabase guarda o cadastro e o resumo criptográfico de uma chave aleatória. Os cookies opcionais só funcionam com permissão. Outro navegador começa com o formulário vazio. Mesmo sem os opcionais, o cliente pode fazer um pedido e consultar o último recibo durante a sessão.
+O Supabase guarda o cadastro e o resumo criptográfico de uma chave aleatória. Os cookies opcionais só funcionam com permissão. Outro navegador começa com o formulário vazio. Mesmo sem os opcionais, o cliente pode fazer um pedido e consultar o último recibo durante a sessão, por até 24 horas. O acompanhamento exige autorização assinada pelo servidor.
 
 ## Privacidade e cookies
 
@@ -76,7 +50,7 @@ Sem uma conta de pagamento conectada, o cliente escolhe Pix, crédito, débito o
 
 ### Painel da equipe
 
-Configure uma chave privada de acesso em `STAFF_TOKEN`. Em uma sessão Bash, estes comandos pedem a chave sem exibi-la e iniciam o servidor com o painel habilitado.
+Escolha um usuário em `STAFF_USER` e uma chave privada aleatória de ao menos 24 caracteres em `STAFF_TOKEN`. Em uma sessão Bash, estes comandos pedem a chave sem exibi-la e iniciam o servidor com o painel habilitado.
 
 ```sh
 read -rs -p 'Chave de acesso da equipe: ' STAFF_TOKEN
@@ -84,7 +58,7 @@ export STAFF_TOKEN
 python3 server.py
 ```
 
-Mantenha **Pizza do Emílio** pressionado no rodapé por **6 segundos**. O usuário inicial é `admin`, configurável por `STAFF_USER`. Use como senha a chave definida em `STAFF_TOKEN`. O painel pede um novo login ao sair, recarregar, passar 15 minutos sem interação com a fila ou completar 8 horas de sessão. [Abrir o painel local](http://localhost:3000/equipe.html)
+Mantenha **Pizza do Emílio** pressionado no rodapé por **6 segundos**. Informe o usuário definido em `STAFF_USER`. Use como senha a chave definida em `STAFF_TOKEN`. O painel pede um novo login ao sair, recarregar, passar 15 minutos sem interação com a fila ou completar 8 horas de sessão. [Abrir o painel local](http://localhost:3000/equipe.html)
 
 1. Em **Pagamentos pendentes**, confira o número do pedido, o nome, o valor e a forma de pagamento.
 2. Para vendas no balcão, confirme o recebimento após conferir o dinheiro, o Pix ou a aprovação na Moderninha. Para pagamentos online, a operadora confirma o recebimento. Só então o pedido entra na **Fila da cozinha**.
@@ -110,7 +84,7 @@ O cliente escolhe Pix ou crédito no cardápio. O servidor calcula o valor com o
 1. Publique o servidor em um endereço HTTPS acessível ao PagBank. Defina `PUBLIC_BASE_URL` com esse endereço, sem a barra final. O endereço completo de notificação, incluindo `/api/pagbank`, pode ter até 100 caracteres.
 2. Nas variáveis privadas do servidor, defina `PAGBANK_ENV=sandbox` e `PAGBANK_TOKEN` com o token de testes. Reinicie o servidor. As políticas do Supabase isolam os dados de teste dos pedidos reais pelo campo `sandbox`. [Como obter o token](https://developer.pagbank.com.br/docs/token-de-autenticacao)
 3. Teste Pix e crédito, confirme a chegada das notificações e a entrada de cada pedido aprovado na fila. Solicite a homologação da integração direta ao PagBank. [Homologação](https://developer.pagbank.com.br/docs/solicitar-homologacao)
-4. Depois da aprovação, configure o token de produção e `PAGBANK_ENV=production` e reinicie o servidor. O débito funciona no balcão. Ative `PAGBANK_DEBIT=true` somente com a aprovação do PagBank para débito online. [Checkout PagBank](https://developer.pagbank.com.br/reference/criar-checkout)
+4. Depois da aprovação, configure a hospedagem de produção, o token correspondente, `APP_ENV=production` e `PAGBANK_ENV=production` e reinicie o servidor. O débito funciona no balcão. Ative `PAGBANK_DEBIT=true` somente com a aprovação do PagBank para débito online. [Checkout PagBank](https://developer.pagbank.com.br/reference/criar-checkout)
 
 O servidor envia a URL de notificação ao PagBank ao criar cada checkout. Valida a assinatura do corpo recebido e consulta o pedido diretamente na API da conta. Para liberar o preparo, a cobrança precisa ter status `PAID`, referência correta, valor integral, moeda BRL e o meio de pagamento escolhido. O retorno do navegador serve para exibir o status. [Notificações do PagBank](https://developer.pagbank.com.br/reference/webhooks-checkout)
 
@@ -122,6 +96,7 @@ Conecte uma conta brasileira habilitada para as formas desejadas. Configure esta
 
 | Variável | Valor |
 | --- | --- |
+| `MERCADO_PAGO_ENV` | `sandbox` em desenvolvimento e `production` em produção |
 | `MERCADO_PAGO_ACCESS_TOKEN` | Access Token privado da aplicação Mercado Pago |
 | `MERCADO_PAGO_WEBHOOK_SECRET` | Chave secreta das notificações dessa aplicação |
 | `PUBLIC_BASE_URL` | Endereço HTTPS público do cardápio, sem barra final |
@@ -143,4 +118,4 @@ A API interna exige `STAFF_TOKEN` definido no servidor. Gere um segredo próprio
 | Consultar pedidos pagos para preparo | `GET /api/staff/kitchen` |
 | Registrar a entrega ou retirada de um pedido pago | `POST /api/staff/orders/{orderId}/collect` |
 
-A operação pelo terminal funciona com a permissão local de acesso ao banco. As rotas internas ficam bloqueadas enquanto o token da equipe estiver ausente.
+Em produção, use o terminal interativo autorizado e a senha da equipe. As rotas internas ficam bloqueadas enquanto o token da equipe estiver ausente.

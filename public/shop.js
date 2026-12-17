@@ -1,3 +1,4 @@
+import { loadBag, saveBag } from "./bag.js";
 import { isPizza, minimumOrder, orderName, sizeLabel } from "./catalog.js";
 import { enableProfile, preferences, privacyReady, version } from "./privacy.js";
 
@@ -35,15 +36,14 @@ function html(value) {
 }
 function read(key, fallback) {
   try {
-    const storage = key === store.orders ? localStorage : sessionStorage;
-    return JSON.parse(storage.getItem(key)) ?? fallback;
+    return JSON.parse(sessionStorage.getItem(key)) ?? fallback;
   } catch {
     return fallback;
   }
 }
 function save(key, value) {
   try {
-    const storage = key === store.orders ? localStorage : sessionStorage;
+    const storage = sessionStorage;
     if (value === null || (Array.isArray(value) && !value.length)) storage.removeItem(key);
     else storage.setItem(key, JSON.stringify(value));
   } catch {
@@ -106,7 +106,6 @@ let locationRevision = 0;
 let profileReady;
 let savedProfile = null;
 let attempt = null;
-let historyReady;
 let attemptReady;
 
 function formatPhone(value) {
@@ -116,23 +115,29 @@ function formatPhone(value) {
   return `(${digits.slice(0, 2)}) ${digits.slice(2, -4)}-${digits.slice(-4)}`;
 }
 
+function fillContact(values) {
+  dialog.querySelector("#em-name").value = values.name || "";
+  dialog.querySelector("#em-phone").value = formatPhone(values.phone);
+  const address = dialog.querySelector("#em-address");
+  if (address) address.value = values.address || "";
+}
 function profileFields(values, checkout = false) {
   const delivery = checkout && fulfillment === "delivery";
   return `<div class="em-contact">
   <label class="em-field" for="em-name">Nome
     <input id="em-name" type="text" name="name" required autocomplete="name" maxlength="80"
-      placeholder="Seu nome" value="${html(values.name)}">
+      placeholder="Seu nome">
   </label>
   <label class="em-field" for="em-phone">Telefone ${delivery ? "com DDD" : "<span>Opcional</span>"}
     <input id="em-phone" type="tel" inputmode="tel" name="phone" autocomplete="tel" maxlength="22"
-      ${delivery ? "required" : ""} placeholder="(91) 99999-9999" value="${html(formatPhone(values.phone))}">
+      ${delivery ? "required" : ""} placeholder="(91) 99999-9999">
   </label>
   </div>
   ${!checkout || delivery ? `<label class="em-field em-address" for="em-address">
     <strong id="em-address-label">${delivery ? "Endereço de entrega" : "Endereço"}</strong>
     <span id="em-address-optional" ${delivery && !point ? "hidden" : ""}>Opcional</span>
     <textarea id="em-address" name="address" rows="${checkout ? 2 : 3}" maxlength="240" autocomplete="street-address"
-      ${delivery && !point ? "required" : ""} placeholder="Rua, número, bairro, cidade e complemento">${html(values.address)}</textarea>
+      ${delivery && !point ? "required" : ""} placeholder="Rua, número, bairro, cidade e complemento"></textarea>
   </label>` : ""}
   ${
     checkout || !preferences().profile
@@ -202,6 +207,7 @@ export async function openProfile() {
       <footer class="em-footer"><button class="em-button em-wide" type="submit">Salvar dados</button></footer>
     </form>`,
   );
+  fillContact(savedProfile || customer);
 }
 
 async function saveProfile(values, source = "profile") {
@@ -234,21 +240,6 @@ async function submitProfile(remove = false) {
   }
 }
 
-function restoreCart() {
-  const saved = read(store.cart, []);
-  cart = Array.isArray(saved)
-    ? saved.filter(
-        (item) =>
-          item &&
-          catalog.has(item.id) &&
-          Number.isInteger(item.qty) &&
-          item.qty > 0 &&
-          item.qty <= 99 &&
-          typeof item.note === "string" &&
-          item.note.length <= 250,
-      )
-    : [];
-}
 function snapshot() {
   const items = cart.map((row) => {
     const item = catalog.get(row.id);
@@ -261,7 +252,7 @@ function snapshot() {
   };
 }
 function publishCart() {
-  save(store.cart, cart);
+  saveBag(cart);
   hooks.onCartChange?.(snapshot());
 }
 export function adjustItem(id, delta, note = "") {
@@ -621,7 +612,7 @@ function renderCheckout() {
         <div class="em-change" ${method !== "cash" || pending ? "hidden" : ""}>
           <label class="em-field" for="em-change">Troco para <span>Opcional</span>
             <input id="em-change" name="change" inputmode="decimal" type="text"
-              maxlength="12" placeholder="Valor em R$" value="${html(customer.change)}">
+              maxlength="12" placeholder="Valor em R$">
           </label>
         </div>
         <p id="em-pay-info" class="em-payment-info">${html(paymentCopy(method))}</p>
@@ -631,7 +622,7 @@ function renderCheckout() {
         </div>
       </div>
       <footer class="em-footer">
-        ${sandboxMode ? '<p class="em-sandbox">Ambiente de teste do PagBank</p>' : ""}
+        ${sandboxMode ? '<p class="em-sandbox">Ambiente de teste</p>' : ""}
         ${delivery ? `<div class="em-fee"><span>Taxa de entrega</span><strong>${pending ? "A confirmar" : deliveryFee === 0 ? "Grátis" : formatPrice(deliveryFee)}</strong></div>` : ""}
         <div class="em-total"><span>${pending ? "Subtotal dos produtos" : "Total a pagar"}</span><b>${formatPrice(totalDue())}</b></div>
         <button type="submit" class="em-button em-wide" ${online === null ? "disabled" : ""}>
@@ -640,6 +631,8 @@ function renderCheckout() {
       </footer>
     </form>`,
   );
+  fillContact(customer);
+  dialog.querySelector("#em-change").value = customer.change || "";
   if (delivery) updatePoint();
 }
 function errorInForm(message) {
@@ -655,26 +648,6 @@ function saveOrder(order) {
   orders = [order, ...orders.filter((old) => old.orderId !== order.orderId)]
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
     .slice(0, preferences().history ? 50 : 1);
-}
-
-async function migrateHistory() {
-  if (!preferences().history) return;
-  const old = read(store.orders, null);
-  if (!Array.isArray(old)) return;
-  const ids = old
-    .map((row) => row?.orderId ?? row)
-    .filter((id) => typeof id === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id))
-    .slice(0, 50);
-  // Se estiver sem rede, guarde só as referências para concluir na próxima visita.
-  save(store.orders, ids);
-  if (ids.length) {
-    await api("/api/orders/history", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ids }),
-    });
-  }
-  localStorage.removeItem(store.orders);
 }
 
 async function digest(id, value) {
@@ -775,7 +748,7 @@ async function submitOrder(event) {
   submit.querySelector("span").textContent = "Registrando pedido…";
   try {
     const requestId = await checkoutId(payload);
-    await historyReady;
+    await privacyReady;
     const savedAddress = delivery ? address : savedProfile?.address || "";
     if (fields.has("remember") && (name !== savedProfile?.name || savedAddress !== savedProfile?.address ||
         formatPhone(phone) !== formatPhone(savedProfile?.phone))) {
@@ -818,7 +791,8 @@ function paymentUrl(order) {
       order.provider === "PagBank"
         ? /\.(pagbank\.com\.br|pagseguro\.uol\.com\.br|pagseguro\.com\.br)$/
         : /(^|\.)mercadopago\.com(\.br)?$/;
-    return url.protocol === "https:" && trusted.test(url.hostname) ? url.href : null;
+    return url.protocol === "https:" && !url.port && !url.username && !url.password && trusted.test(url.hostname)
+      ? url.href : null;
   } catch {
     return null;
   }
@@ -861,7 +835,7 @@ function renderReceipt(order) {
       <section class="em-status ${paid ? "em-paid" : ""}">
         <div>${icon(paid ? "check" : "clock", 22)}<h3>${statusLabel(order)}</h3></div>
         <p>${html(message)}</p>
-        ${url ? `<a class="em-button" href="${html(url)}" rel="noreferrer">Pagar com ${html(methods[order.method])} ${icon("next", 16)}</a>` : ""}
+        ${url ? `<button class="em-button" type="button" id="em-pay-online">Pagar com ${html(methods[order.method])} ${icon("next", 16)}</button>` : ""}
       </section>
       <section class="em-receipt-lines">
         <h3>Resumo do pedido</h3><ul>${list}</ul>
@@ -880,6 +854,7 @@ function renderReceipt(order) {
       ${paid ? '<button type="button" class="em-button em-wide" data-shop="browse">Voltar ao cardápio</button>' : `<button type="button" class="em-button em-outline em-wide" data-shop="refresh">${icon("refresh", 17)} Atualizar status</button>`}
     </footer>`,
   );
+  if (url) dialog.querySelector("#em-pay-online").addEventListener("click", () => window.location.assign(url));
   activeReceipt = order.orderId;
   if (!order.collectedAt)
     pollTimer = setInterval(() => {
@@ -891,8 +866,8 @@ async function revokePoint(button) {
   const id = activeReceipt;
   button.disabled = true;
   try {
-    const order = await api(`/api/orders/${encodeURIComponent(id)}/remove-location`, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+    const order = await api("/api/orders/remove-location", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ orderId: id }),
     });
     saveOrder(order);
     if (dialog.open && flow === "receipt" && id === activeReceipt) {
@@ -913,7 +888,7 @@ async function refreshReceipt(manual) {
   const button = dialog.querySelector('[data-shop="refresh"]');
   if (manual && button) button.disabled = true;
   try {
-    const order = await api(`/api/orders/${encodeURIComponent(id)}`);
+    const order = await api("/api/orders/receipt", { headers: { "X-Order-Id": id } });
     const previous = orders.find((row) => row.orderId === id);
     saveOrder(order);
     if (dialog.open && flow === "receipt" && id === activeReceipt) {
@@ -960,7 +935,7 @@ export async function openOrders() {
       header("Meus pedidos") + '<div class="em-fields" role="status">Consultando pedidos…</div>',
     );
   try {
-    await historyReady;
+    await privacyReady;
     const result = await api("/api/orders/history");
     if (!dialog.open || flow !== "orders") return;
     // Preserve os recibos desta aba se o navegador tiver bloqueado os cookies.
@@ -980,7 +955,7 @@ async function openReturnedOrder(id) {
   );
   activeReceipt = id;
   try {
-    const order = await api(`/api/orders/${encodeURIComponent(id)}`);
+    const order = await api("/api/orders/receipt", { headers: { "X-Order-Id": id } });
     saveOrder(order);
     if (dialog.open && flow === "return" && activeReceipt === id)
       renderReceipt(order);
@@ -1120,11 +1095,12 @@ function onFormInput(event) {
     dialog.querySelector("#em-checkout-error").hidden = true;
   }
 }
-export function initShop(menu, callbacks = {}) {
+export async function initShop(menu, callbacks = {}) {
   catalog = new Map(menu.map((item) => [item.id, item]));
   hooks = callbacks;
   // Migre a sacola antiga para a aba atual. O histórico exige autorização própria.
   try {
+    localStorage.removeItem(store.orders);
     for (const key of [store.cart, store.attempt]) {
       const previous = localStorage.getItem(key);
       if (previous && !sessionStorage.getItem(key)) sessionStorage.setItem(key, previous);
@@ -1133,8 +1109,7 @@ export function initShop(menu, callbacks = {}) {
   } catch {
     // A sacola também funciona só na memória.
   }
-  restoreCart();
-  historyReady = privacyReady.then(migrateHistory).catch(() => {});
+  cart = await loadBag(catalog);
   attemptReady = restoreAttempt().catch(() => save(store.attempt, null));
   hooks.onCartChange?.(snapshot());
   if (dialog) return;
@@ -1158,6 +1133,7 @@ export function initShop(menu, callbacks = {}) {
     fulfillment = "delivery";
     flow = "";
     activeReceipt = null;
+    dialog.replaceChildren();
     document.documentElement.classList.remove("em-shop-open");
     if (opener?.isConnected) opener.focus({ preventScroll: true });
   });
@@ -1180,7 +1156,6 @@ export function initShop(menu, callbacks = {}) {
     profileReady = null;
     if (!preferences().profile) useProfile(null);
     if (!preferences().history) orders = [];
-    if (event.detail !== "sync") historyReady = migrateHistory().catch(() => {});
     if (!checkoutBusy && dialog.open && (flow === "profile" || flow === "checkout" || flow === "orders")) {
       if (flow === "profile") openProfile();
       else if (flow === "checkout") renderCheckout();
@@ -1190,7 +1165,7 @@ export function initShop(menu, callbacks = {}) {
   const locationUrl = new URL(window.location.href);
   const hash = new URLSearchParams(locationUrl.hash.slice(1));
   const returning = hash.get("pedido") || locationUrl.searchParams.get("pedido");
-  if (returning && /^[0-9a-f-]{36}$/i.test(returning)) {
+  if (returning === "atual" || (returning && /^[0-9a-f-]{36}$/i.test(returning))) {
     hash.delete("pedido");
     locationUrl.hash = hash.toString();
     locationUrl.searchParams.delete("pedido");

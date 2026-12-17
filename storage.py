@@ -1,9 +1,7 @@
 """Acesso à Data API do Supabase, exclusivo do servidor do cardápio."""
 
 import json
-import os
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request
@@ -15,30 +13,14 @@ class StorageError(Exception):
     pass
 
 
-def load_environment():
-    path = Path(__file__).with_name(".env")
-    if path.is_file():
-        for line in path.read_text().splitlines():
-            if not line.strip() or line.lstrip().startswith("#"):
-                continue
-            name, separator, value = line.partition("=")
-            if separator and name.strip().isidentifier():
-                os.environ.setdefault(name.strip(), value.strip())
-
-
 class Supabase:
-    def __init__(self, sandbox):
-        self.sandbox = sandbox
-        url = os.getenv("SUPABASE_URL", "").rstrip("/")
-        key = os.getenv("SUPABASE_PUBLISHABLE_KEY")
-        secret = os.getenv("PIZZA_DB_SECRET")
-        if not url.startswith("https://") or not key or not secret:
-            raise StorageError("Configure SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY e PIZZA_DB_SECRET.")
-        self.url = url + "/rest/v1/"
+    def __init__(self, settings):
+        self.sandbox = settings.sandbox
+        self.url = settings.db_url + "/rest/v1/"
         self.headers = {
-            "apikey": key,
-            "X-Emilio-Secret": secret,
-            "X-Emilio-Mode": "sandbox" if sandbox else "live",
+            "apikey": settings.public_key,
+            "X-Emilio-Secret": settings.db_secret,
+            "X-Emilio-Mode": "sandbox" if settings.sandbox else "live",
             "Content-Type": "application/json",
             "Cache-Control": "no-store",
         }
@@ -53,9 +35,9 @@ class Supabase:
                 raw = response.read()
                 return json.loads(raw) if raw else []
         except HTTPError as exc:
-            raise StorageError(f"Supabase retornou HTTP {exc.code} em {method} {table}.") from exc
-        except (URLError, TimeoutError, ValueError, OSError) as exc:
-            raise StorageError("O Supabase está temporariamente indisponível.") from exc
+            raise StorageError(f"Falha na consulta HTTP {exc.code}.") from None
+        except (URLError, TimeoutError, ValueError, OSError):
+            raise StorageError("O Supabase está temporariamente indisponível.") from None
 
     def profile(self, token_hash):
         rows = self.request("customers", {

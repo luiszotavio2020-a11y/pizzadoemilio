@@ -1,11 +1,55 @@
+# Ambientes e configurações locais
 .env
 .env.*
 !.env.example
+credentials.json
+service-account*.json
+secrets.json
+secrets/
+.npmrc
+.netrc
+.pgpass
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa
+id_ed25519
+
+# Bancos, exportações e backups
 data/
+exports/
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite*
+*.dump
+backup/
+backups/
+backup*.sql
+dump*.sql
+*.bak
+*.backup
+*.old
+backup*.zip
+*.sql.gz
+logs/
+*.log
+
+# Python
 __pycache__/
 *.py[cod]
-*.sqlite*
 .venv/
+venv/
+.pytest_cache/
+.coverage
+
+# Ferramentas e hospedagem
 supabase/.temp/
 supabase/.branches/
+.vercel/
+node_modules/
+*.tmp
+*.temp
 .DS_Store
+Thumbs.db

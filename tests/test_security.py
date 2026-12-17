@@ -1,21 +1,24 @@
 """Testes locais. Nenhuma credencial ou conexão externa é necessária."""
 
 import hashlib
+import hmac
 import http.client
+import ipaddress
 import json
-import os
 import secrets
+import tempfile
 import threading
+import time
 import unittest
 import uuid
 from datetime import datetime, timedelta, timezone
 from http.server import ThreadingHTTPServer
+from pathlib import Path
 from unittest.mock import Mock, patch
 
+import server
+from public_files import FILES
 from security import RateLimit, StaffSessions
-
-with patch.dict(os.environ, {}, clear=True), patch("storage.load_environment"), patch("storage.Supabase"):
-    import server
 
 
 class SecurityTests(unittest.TestCase):
@@ -39,12 +42,13 @@ class SecurityTests(unittest.TestCase):
         settings = patch.multiple(
             server, db=self.db, STAFF_TOKEN=self.password, STAFF_USER="admin",
             sessions=StaffSessions(), login_limit=RateLimit(5), payment_request=Mock(),
-            profile_limit=RateLimit(30), order_limit=RateLimit(30),
+            profile_limit=RateLimit(30), order_limit=RateLimit(30), privacy_limit=RateLimit(30),
+            SIGNING_KEY=secrets.token_bytes(32),
         )
         settings.start()
         self.addCleanup(settings.stop)
 
-    def request(self, path, data=None, headers=None, *, status=200):
+    def request(self, path, data=None, headers=None, *, status=200, method=None):
         headers = dict(headers or {})
         if data is not None:
             headers.setdefault("Content-Type", "application/json")
@@ -52,11 +56,11 @@ class SecurityTests(unittest.TestCase):
                 data = json.dumps(data).encode()
         conn = http.client.HTTPConnection(*self.http.server_address, timeout=3)
         try:
-            conn.request("GET" if data is None else "POST", path, data, headers)
+            conn.request(method or ("GET" if data is None else "POST"), path, data, headers)
             response = conn.getresponse()
             raw = response.read()
             self.assertEqual(response.status, status, path)
-            return response.headers, json.loads(raw) if path.startswith("/api/") else None
+            return response.headers, json.loads(raw) if raw and path.startswith("/api/") else None
         finally:
             conn.close()
 
@@ -78,9 +82,11 @@ class SecurityTests(unittest.TestCase):
         self.assertNotIn("unsafe-inline", headers["Content-Security-Policy"])
         self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
         self.assertNotIn("Strict-Transport-Security", headers)
-        with patch.object(server, "BASE_URL", "https://loja.example"):
+        with patch.multiple(server, BASE_URL="https://loja.example", PRODUCTION=True,
+                            TRUSTED_PROXY=ipaddress.ip_network("127.0.0.1")):
             data = {"username": "admin", "password": self.password}
-            headers, _ = self.request("/api/staff/login", data, {"Origin": server.BASE_URL})
+            forwarded = {"Origin": server.BASE_URL, "Host": "loja.example", "X-Forwarded-Proto": "https"}
+            headers, _ = self.request("/api/staff/login", data, forwarded)
             self.assertIn("Secure", headers["Set-Cookie"])
             self.assertEqual(headers["Cache-Control"], "no-store")
             self.assertIn("max-age=", headers["Strict-Transport-Security"])
@@ -308,8 +314,10 @@ class SecurityTests(unittest.TestCase):
             "fulfillment", "deliveryFee",
         })
         self.request("/api/orders/history", {"ids": ["inválido"]}, auth, status=400)
+        self.request("/api/orders/history", {"ids": [oid]}, auth, status=403)
+        auth["Cookie"] += "; " + cookie.split(";")[0]
         migrated, _ = self.request("/api/orders/history", {"ids": [oid]}, auth)
-        self.assertEqual(migrated["Set-Cookie"].split(";")[0], cookie.split(";")[0])
+        self.assertIn("HttpOnly", migrated["Set-Cookie"])
 
     def test_catalog_and_order_variants(self):
         products = json.loads((server.PUBLIC / "menu.json").read_text())
@@ -356,7 +364,7 @@ class SecurityTests(unittest.TestCase):
     def test_pagbank_requires_signature_and_verified_amount_once(self):
         oid = str(uuid.uuid4())
         row = {"id": oid, "provider": "PagBank", "channel": "online", "method": "pix",
-               "total": 3800, "paid_at": None}
+               "total": 3800, "paid_at": None, "checkout_id": "CHEC_test", "sandbox": True}
         self.db.order.return_value = row
         self.db.update_order.side_effect = lambda key, values, filters: row.update(values)
         resource = {"id": "ORDE_test", "reference_id": oid}
@@ -372,10 +380,200 @@ class SecurityTests(unittest.TestCase):
             self.request("/api/pagbank", body, headers)
             self.db.update_order.assert_not_called()
             charge["amount"]["value"] = 3800
+            for field, wrong in (("status", "DECLINED"), ("payment_method", {"type": "DEBIT_CARD"}),
+                                 ("amount", {"value": 3800, "currency": "USD"}),
+                                 ("amount", {"value": 3800, "currency": "BRL", "summary": {"refunded": 10}})):
+                server.payment_request.return_value = {**resource, "charges": [{**charge, field: wrong}]}
+                self.request("/api/pagbank", body, headers)
+            for wrong in ({"reference_id": str(uuid.uuid4())}, {"checkout_id": "CHEC_outro"}):
+                server.payment_request.return_value = {**resource, "charges": [charge], **wrong}
+                self.request("/api/pagbank", body, headers)
+            server.payment_request.return_value = {**resource, "charges": [charge]}
+            with patch.object(server, "SANDBOX", False):
+                self.request("/api/pagbank", body, headers)
+            self.db.update_order.assert_not_called()
             self.request("/api/pagbank", body, headers)
             self.request("/api/pagbank", body, headers)
             self.db.update_order.assert_called_once()
             self.assertIsNotNone(row["paid_at"])
+
+
+    def test_allowlisted_files_and_protected_paths_including_head(self):
+        for name in FILES:
+            headers, _ = self.request("/" + name)
+            self.assertGreater(int(headers["Content-Length"]), 0)
+            self.assertEqual(headers["X-Frame-Options"], "DENY")
+            self.assertEqual(headers["Referrer-Policy"], "no-referrer")
+            self.assertNotIn("Access-Control-Allow-Origin", headers)
+            if name.startswith("equipe."):
+                self.assertEqual(headers["Cache-Control"], "no-store")
+        for path in (".env", ".git/config", ".gitignore", ".gitmodules", ".rgignore", "AGENTS.md", "SECURITY.md",
+                     "server.py", "security.py", "storage.py", "config.py", "supabase/", "tests/", "docs/",
+                     "logs/", "backups/", "img/", "fonts/", "index.html.old", "img/%2e%2e/.env", "../server.py",
+                     "%2eenv", "index.html/.", "equipe.html%00", "img/../index.html", "img//chef.webp"):
+            for method in ("GET", "HEAD"):
+                self.request("/" + path, status=404, method=method)
+        self.assertEqual(self.request("/index.html", method="HEAD")[0]["Content-Length"],
+                         self.request("/?v=1")[0]["Content-Length"])
+
+    def test_no_unknown_static_files_or_links(self):
+        with tempfile.TemporaryDirectory() as base:
+            folder = Path(base) / "public"
+            folder.mkdir()
+            outside = Path(base) / "chef.webp"
+            outside.write_bytes(secrets.token_bytes(16))
+            (folder / "index.html").symlink_to(outside)
+            (folder / "img").symlink_to(base)
+            (folder / "config.js").write_text("teste")
+            with patch.object(server, "PUBLIC", folder):
+                for name in ("index.html", "img/chef.webp", "config.js"):
+                    self.request("/" + name, status=404)
+            with patch.object(server, "PUBLIC", folder / "img"):
+                self.request("/index.html", status=404)
+
+    def test_proxy_origin_and_staff_disabled(self):
+        proxy = {"X-Forwarded-Proto": "https", "Host": "loja.example"}
+        self.assertNotIn("Strict-Transport-Security", self.request("/", headers=proxy)[0])
+        with patch.multiple(server, PRODUCTION=True, BASE_URL="https://loja.example"):
+            self.request("/", headers=proxy, status=403)
+            with patch.object(server, "TRUSTED_PROXY", ipaddress.ip_network("127.0.0.1")):
+                self.request("/", headers={**proxy, "Host": "outra.example"}, status=403)
+                self.request("/", headers={**proxy, "X-Forwarded-Proto": "http"}, status=403)
+                self.request("/api/staff/login", {}, proxy, status=403)
+                self.request("/api/staff/login", {}, {**proxy, "Origin": "https://outra.example"}, status=403)
+                self.request("/api/staff/login", {}, {**proxy, "Origin": server.BASE_URL}, status=401)
+        with patch.object(server, "STAFF_TOKEN", ""):
+            self.request("/api/staff/login", {"username": "admin", "password": ""}, status=401)
+            self.request("/api/staff/kitchen", headers={"Authorization": "Bearer "}, status=401)
+        self.db.queue.assert_not_called()
+
+    def test_production_command_needs_interactive_login_before_database_access(self):
+        with patch.multiple(server, PRODUCTION=True, configure=Mock(), Settings=Mock()), \
+                patch.object(server.sys, "argv", ["server.py", "confirmar", "10"]), \
+                patch.object(server.sys.stdin, "isatty", return_value=True), \
+                patch.object(server.sys.stdout, "isatty", return_value=True), \
+                patch("server.getpass.getpass", return_value="incorreta"), \
+                patch("server.sys.stderr"):
+            server.Settings.load.return_value.port = 3000
+            with self.assertRaises(SystemExit):
+                server.main()
+            self.db.order.assert_not_called()
+
+    def test_technical_errors_are_sanitized(self):
+        unique = secrets.token_hex(24)
+        headers = {"Authorization": "Bearer " + unique, "Cookie": "abc=" + unique}
+        for failure, expected in ((server.StorageError(unique), 503), (RuntimeError(unique), 500)):
+            self.db.delivery_fee.side_effect = failure
+            with self.assertLogs("pizzaria", level="INFO") as log:
+                response, body = self.request("/api/config?trace=" + unique, headers=headers, status=expected)
+                self.request("/nao-existe?" + unique, method="PATCH", status=501)
+            output = str(log.output) + str(response) + str(body)
+            self.assertNotIn(unique, output)
+            self.assertNotIn("Traceback", output)
+            self.assertIn("status=" + str(expected), output)
+            self.assertEqual(response["Cache-Control"], "no-store")
+        self.assertEqual(set(body), {"error"})
+
+    def test_receipt_access_is_signed_scoped_and_time_limited(self):
+        oid = str(uuid.uuid4())
+        path = "/api/orders/" + oid
+        forged = {"Cookie": "emilio_atual=" + uuid.UUID(oid).hex}
+        self.request(path, status=404)
+        self.request(path, headers=forged, status=404)
+        self.request(path + "/remove-location", {}, forged, status=403)
+        self.db.order.assert_not_called()
+        data = self.delivery()
+        self.db.create_order.side_effect = lambda values: {
+            **values, "id": oid, "number": 10, "created_at": server.now(), "paid_at": None,
+            "collected_at": None, "checkout_url": None,
+        }
+        response, receipt = self.request("/api/orders", data, status=201)
+        self.db.order.return_value = self.db.create_order.side_effect(self.db.create_order.call_args.args[0])
+        cookie = response["Set-Cookie"].split(";")[0]
+        auth = {"Cookie": cookie}
+        self.request(path, headers={"Cookie": cookie[:-1] + ("a" if cookie[-1] != "a" else "b")}, status=404)
+        self.request("/api/orders/" + str(uuid.uuid4()), headers=auth, status=404)
+        self.request(path, headers={"Cookie": cookie.replace("atual=", "pedidos=")}, status=404)
+        with patch.object(server, "SANDBOX", False):
+            self.request(path, headers=auth, status=404)
+        with patch("server.time.time", return_value=time.time() + 86410):
+            self.request(path, headers=auth, status=404)
+        self.db.order.assert_not_called()
+        for value in (oid, "atual"):
+            _, body = self.request("/api/orders/receipt", headers={**auth, "X-Order-Id": value})
+            self.assertEqual(body, receipt)
+        self.request("/api/orders/remove-location", {"orderId": oid}, auth)
+        redirect, _ = self.request("/api/payments/return?order=" + oid, headers=auth, status=303)
+        self.assertEqual(redirect["Location"], "/#pedido=atual")
+        self.assertNotIn(oid, redirect["Location"])
+
+    def test_history_cannot_be_transferred_to_another_browser(self):
+        oid = str(uuid.uuid4())
+        original = self.privacy(history=True)[0].split(";")[0]
+        with patch.object(server, "create_order", return_value={"orderId": oid}):
+            response, _ = self.request("/api/orders", {}, {"Cookie": original}, status=201)
+        signed = response.get_all("Set-Cookie")[1].split(";")[0]
+        other = self.privacy(history=True)[0].split(";")[0]
+        for consent in (other, ""):
+            auth = {"Cookie": signed + "; " + consent}
+            self.request("/api/orders/" + oid, headers=auth, status=404)
+            self.assertEqual(self.request("/api/orders/history", headers=auth)[1]["orders"], [])
+        self.db.order.assert_not_called()
+        self.db.history.assert_not_called()
+
+    def test_checkout_url_validation_and_environment(self):
+        oid = str(uuid.uuid4())
+        row = {"id": oid, "method": "pix", "items": []}
+        for url in ("https://usuario@checkout.pagbank.com.br", "http://checkout.pagbank.com.br",
+                    "https://checkout.pagbank.com.br.outro.example", "https://checkout.pagbank.com.br:8443"):
+            server.payment_request.return_value = {"id": "CHEC_test", "links": [{"rel": "PAY", "href": url}]}
+            with self.assertRaises(server.Problem):
+                server.pagbank_checkout(row)
+        sandbox_url = "https://sandbox.mercadopago.com.br/checkout"
+        server.payment_request.return_value = {"collector_id": 123, "sandbox_init_point": sandbox_url,
+                                               "init_point": "https://www.mercadopago.com.br/checkout"}
+        self.assertEqual(server.create_preference(row), (sandbox_url, "123"))
+        self.assertNotIn(oid, str(server.payment_request.call_args.args[2]["back_urls"]))
+        with patch.object(server, "SANDBOX", False):
+            self.assertNotEqual(server.create_preference(row)[0], sandbox_url)
+
+    def test_mp_notification_checks_account_amount_environment_and_duplicates(self):
+        oid = str(uuid.uuid4())
+        row = {"id": oid, "channel": "online", "provider": "Mercado Pago", "paid_at": None,
+               "total": 4999, "method": "pix", "collector_id": "321", "sandbox": True}
+        answer = {"external_reference": oid, "id": 456, "status": "approved", "transaction_amount": 49.99,
+                  "currency_id": "BRL", "collector_id": 321, "payment_type_id": "bank_transfer",
+                  "payment_method_id": "pix", "live_mode": False}
+        self.db.order.return_value = row
+        self.db.update_order.side_effect = lambda key, values, filters: row.update(values)
+        path = "/api/payments/webhook?data.id=456"
+        secret = secrets.token_hex(32)
+        def headers(offset=0):
+            stamp = int(time.time()) + offset
+            manifest = f"id:456;request-id:req;ts:{stamp};"
+            signature = hmac.digest(secret.encode(), manifest.encode(), "sha256").hex()
+            return {"x-request-id": "req", "x-signature": f"ts={stamp},v1={signature}"}
+        data = {"type": "payment", "data": {"id": "456"}}
+        with patch.multiple(server, MP_SECRET=secret, MP_TOKEN=secrets.token_hex(24), BASE_URL="https://loja.example"):
+            for invalid in ({}, headers(-310), headers(310), {**headers(), "x-request-id": "novo"},
+                            {"x-signature": headers()["x-signature"] + ",v1=extra"}):
+                self.request(path, data, invalid, status=401)
+            self.request(path + "&data.id=456", data, headers(), status=401)
+            self.request(path, {**data, "data": {"id": "123"}}, headers())
+            server.payment_request.assert_not_called()
+            for field, incorrect in (("currency_id", "USD"), ("collector_id", 322), ("transaction_amount", 50),
+                                     ("transaction_amount_refunded", 1), ("live_mode", True),
+                                     ("payment_method_id", "boleto"), ("status", "pending"),
+                                     ("external_reference", str(uuid.uuid4())), ("id", 789)):
+                server.payment_request.return_value = {**answer, field: incorrect}
+                self.request(path, data, headers())
+            self.db.update_order.assert_not_called()
+            server.payment_request.return_value = answer
+            self.request(path, data, headers())
+            self.request(path, data, headers())
+            self.db.update_order.assert_called_once()
+            self.assertEqual(row["payment_id"], "456")
+            self.assertEqual(self.db.update_order.call_args.args[2]["paid_at"], "is.null")
 
 
 if __name__ == "__main__":

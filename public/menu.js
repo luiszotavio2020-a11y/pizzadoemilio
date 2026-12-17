@@ -267,7 +267,7 @@ async function loadMenu() {
     const response = await fetch("/menu.json", { cache: "no-cache" });
     if (!response.ok) throw new Error();
     catalog = await response.json();
-    initShop(catalog, { onCartChange: updateCart, onBrowse: browse });
+    await initShop(catalog, { onCartChange: updateCart, onBrowse: browse });
     renderProducts();
   } catch {
     byId("products").setAttribute("aria-busy", "false");
