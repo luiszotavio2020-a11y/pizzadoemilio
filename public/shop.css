@@ -282,7 +282,18 @@ html.em-shop-open {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.em-product-heading > b {
+.em-shop .em-variant {
+  margin-bottom: 9px;
+  color: var(--em-forest);
+  font-size: 14px;
+  font-weight: 700;
+}
+.em-unit-price {
+  text-align: right;
+  display: grid;
+  flex-shrink: 0;
+}
+.em-unit-price b {
   color: var(--em-forest);
   font-size: 18px;
   white-space: nowrap;
@@ -291,6 +302,58 @@ html.em-shop-open {
   margin-top: 8px;
   color: var(--em-muted);
   line-height: 1.55;
+}
+.em-shop .em-ingredients {
+  font-size: 14px;
+}
+.em-sizes {
+  margin: 18px 0 0;
+  border: 0;
+  min-width: 0;
+  padding: 0;
+}
+.em-sizes legend {
+  margin-bottom: 8px;
+  padding: 0;
+  font-weight: 700;
+}
+.em-sizes > div {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.em-shop .em-sizes button {
+  display: grid;
+  text-align: left;
+  gap: 4px;
+  border: 1px solid var(--line);
+  color: var(--em-ink);
+  border-radius: 11px;
+  background: white;
+  padding: 11px;
+  position: relative;
+}
+.em-sizes button small {
+  font-size: 13px;
+  color: var(--em-muted);
+}
+.em-sizes button b { color: var(--em-forest); }
+.em-shop .em-sizes [aria-pressed=true] {
+  background: #edf3ea;
+  border-color: var(--em-forest);
+}
+.em-sizes [aria-pressed=true]::after {
+  content: "✓";
+  position: absolute;
+  right: 10px;
+  top: 10px;
+  color: var(--em-forest);
+  font-weight: 800;
+}
+.em-shop .em-minimum {
+  margin-bottom: 12px;
+  color: #804516;
+  font-size: 14px;
 }
 .em-product-form {
   margin-top: 21px;

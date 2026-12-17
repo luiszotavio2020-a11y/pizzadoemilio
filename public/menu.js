@@ -1,3 +1,4 @@
+import { groupProducts, orderName, minimumOrder } from "./catalog.js";
 import { initShop, openProduct, openCart, openOrders, openProfile, adjustItem } from "./shop.js";
 
 const paths = {
@@ -9,6 +10,9 @@ const paths = {
   grid: '<rect x="3.5" y="3.5" width="6.6" height="6.6" rx="1.1"/><rect x="13.9" y="3.5" width="6.6" height="6.6" rx="1.1"/><rect x="3.5" y="13.9" width="6.6" height="6.6" rx="1.1"/><rect x="13.9" y="13.9" width="6.6" height="6.6" rx="1.1"/>',
   pizza:
     '<path d="m3.2 20.8 4.6-17a19.5 19.5 0 0 1 13 13zM7 7.3a16 16 0 0 1 10 10"/><circle cx="9.4" cy="13.2" r="1.2"/><path d="M7 17h.01"/>',
+  family: '<circle cx="12" cy="12" r="9.3"/><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8m0-12.8L5.6 18.4"/>',
+  drink: '<path d="M5 7h14l-2 14H7zM4 7h16M12 7l2-5h4M8 12h8"/>',
+  combo: '<path d="M3 11h11l-1 9H4zM2 11l3-3h7l3 3m-5-3V5h11l-2 14h-3M16 5l1-3h3M7 15h3"/>',
   sparkles:
     '<path d="m13.1 4 1.9 5.3 5 1.9-5 1.9-1.9 5.3-2-5.3-5-1.9 5-1.9zM5 2v4m-2-2h4M5 16v5m-2.5-2.5h5"/>',
   half: '<circle cx="12" cy="12" r="8.7"/><path d="M12 3.3v17.4"/><circle cx="16" cy="10" r=".7"/><path d="M15.2 14.5h.01"/>',
@@ -29,32 +33,27 @@ for (const element of document.querySelectorAll("[data-icon]")) {
 const byId = (id) => document.getElementById(id);
 const money = (cents) => (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const plural = (count) => (count === 1 ? "1 item" : count + " itens");
-const normalize = (value) =>
-  value
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .trim();
 const escapeHtml = (value) =>
   String(value).replace(
     /[&<>"']/g,
     (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
   );
-const categoryInfo = {
-  Clássicas: ["Clássica", "pizza"],
-  Especiais: ["Especial", "sparkles"],
-  "Meio a meio": ["Meio a meio", "half"],
-};
 let catalog = [];
-let category = "Todas";
+let category = "Todos";
 let cart = { count: 0, total: 0, items: [] };
 const emptySideMarkup = byId("side-body").innerHTML;
+const menuTools = document.querySelector(".menu-tools");
+if ("ResizeObserver" in window) {
+  new ResizeObserver(() => {
+    byId("products").style.setProperty("--filter-height", menuTools.offsetHeight + "px");
+  }).observe(menuTools);
+}
 
 function quantityButtons(product) {
   const count = cart.items.find((item) => item.id === product.id && !item.note)?.qty || 0;
-  const name = escapeHtml(product.name);
+  const name = escapeHtml(orderName(product));
   const less = count
-    ? '<button type="button" class="card-minus" data-step="-1" aria-label="Remover uma pizza ' +
+    ? '<button type="button" class="card-minus" data-step="-1" aria-label="Remover uma unidade de ' +
       name +
       '">' +
       icon("minus") +
@@ -64,7 +63,7 @@ function quantityButtons(product) {
     : "";
   return (
     less +
-    '<button type="button" class="quick-add" data-step="1" aria-label="Adicionar uma pizza ' +
+    '<button type="button" class="quick-add" data-step="1" aria-label="Adicionar uma unidade de ' +
     name +
     '">' +
     icon("plus") +
@@ -73,63 +72,57 @@ function quantityButtons(product) {
 }
 
 function productCard(product, index) {
-  const [label, symbol] = categoryInfo[product.category];
-  const kindClass = product.category === "Especiais" ? "kind special" : "kind";
-  return (
-    '<article class="pizza-card" data-product="' +
-    escapeHtml(product.id) +
-    '">' +
-    '<div class="food-picture"><img src="' +
-    escapeHtml(product.image) +
-    '" alt="' +
-    escapeHtml(product.name) +
-    '" loading="' +
-    (index < 3 ? "eager" : "lazy") +
-    '" decoding="async">' +
-    '<span class="' +
-    kindClass +
-    '">' +
-    icon(symbol) +
-    label +
-    "</span></div>" +
-    '<div class="pizza-info"><h2><button type="button" class="open-product">' +
-    escapeHtml(product.name) +
-    "</button></h2><p>" +
-    escapeHtml(product.description) +
-    "</p>" +
-    '<div class="price-line"><strong>' +
-    money(product.price) +
-    '</strong><div class="card-quantity">' +
-    quantityButtons(product) +
-    "</div></div></div></article>"
-  );
+  const photo = product.image
+    ? `<div class="food-picture"><img src="${escapeHtml(product.image)}" alt="" loading="${index < 3 ? "eager" : "lazy"}" decoding="async"></div>`
+    : "";
+  const badge = product.featured ? `<span class="highlight">${icon("sparkles")} Destaque</span>` : "";
+  const combo = product.category === "Combos"
+    ? `<span class="combo-detail">${escapeHtml(product.variant)}</span>` : "";
+  const title = product.category === "Bebidas" ? orderName(product) : product.name;
+  const description = product.description ? `<p>${escapeHtml(product.description)}</p>` : "";
+  const before = product.previousPrice ? `<s>${money(product.previousPrice)}</s>` : "";
+  return `<article class="pizza-card${photo ? " has-photo" : ""}" data-product="${escapeHtml(product.id)}">
+    ${photo}
+    <div class="pizza-info">
+      ${badge}
+      <h3><button type="button" class="open-product" aria-label="${escapeHtml(orderName(product))}">${escapeHtml(title)}</button></h3>
+      ${combo}${description}
+      <div class="price-line">
+        <div class="prices">${before}<strong>${money(product.price)}</strong></div>
+        <div class="card-quantity">${quantityButtons(product)}</div>
+      </div>
+    </div>
+  </article>`;
 }
 
 function resetFilters() {
   byId("search").value = "";
-  category = "Todas";
+  category = "Todos";
   renderProducts();
   byId("search").focus();
 }
 
 function renderProducts() {
-  const term = normalize(byId("search").value);
-  const products = catalog.filter(
-    (product) =>
-      (category === "Todas" || category === product.category) &&
-      normalize([product.name, product.description, ...product.ingredients].join(" ")).includes(term),
-  );
+  const groups = groupProducts(catalog, category, byId("search").value);
+  const count = groups.reduce((n, group) => n + group.products.length, 0);
   for (const filter of document.querySelectorAll(".filter")) {
     const selected = filter.dataset.filter === category;
     filter.classList.toggle("active", selected);
     filter.setAttribute("aria-pressed", String(selected));
   }
   byId("clear-search").hidden = !byId("search").value;
-  byId("products").innerHTML = products.length
-    ? products.map(productCard).join("")
-    : '<div class="no-results"><h2>Nenhuma pizza encontrada</h2><button type="button" data-reset>Mostrar todos os sabores</button></div>';
-  byId("catalog-status").textContent =
-    products.length === 1 ? "1 sabor encontrado" : products.length + " sabores encontrados";
+  let index = 0;
+  byId("products").innerHTML = count
+    ? groups.map(({ title, meta, products }, i) => `
+      <section class="menu-group" aria-labelledby="section-${i}">
+        <div class="group-title">
+          <h2 id="section-${i}">${escapeHtml(title)}</h2>
+          ${meta ? `<span>${meta}</span>` : ""}
+        </div>
+        <div class="product-grid">${products.map(product => productCard(product, index++)).join("")}</div>
+      </section>`).join("")
+    : '<div class="no-results"><h2>Nenhum item encontrado</h2><button type="button" data-reset>Ver todo o cardápio</button></div>';
+  byId("catalog-status").textContent = count === 1 ? "1 item encontrado" : count + " itens encontrados";
   byId("products").setAttribute("aria-busy", "false");
   if (byId("cardapio").getBoundingClientRect().top < 0) {
     byId("cardapio").scrollIntoView({ behavior: "instant" });
@@ -141,9 +134,9 @@ function sidebarItem(item, index) {
   return (
     '<div class="side-item" data-index="' +
     index +
-    '"><div class="side-item-head"><img src="' +
-    escapeHtml(item.image) +
-    '" alt=""><strong>' +
+    '"><div class="side-item-head">' +
+    (item.image ? '<img src="' + escapeHtml(item.image) + '" alt="">' : "") +
+    "<strong>" +
     escapeHtml(item.name) +
     "</strong></div>" +
     note +
@@ -173,6 +166,11 @@ function updateCart(next) {
   byId("side-body").innerHTML = cart.count
     ? '<div class="side-items">' + cart.items.map(sidebarItem).join("") + "</div>"
     : emptySideMarkup;
+  const minimum = byId("side-minimum");
+  minimum.hidden = cart.total >= minimumOrder;
+  minimum.textContent = cart.count && cart.total < minimumOrder
+    ? "Faltam " + money(minimumOrder - cart.total) + " para o pedido mínimo"
+    : "Pedido mínimo de " + money(minimumOrder);
   byId("review").disabled = !cart.count;
   byId("mobile-bag").hidden = !cart.count;
   byId("mobile-count").textContent = "(" + cart.count + ")";
@@ -266,7 +264,7 @@ document.addEventListener("visibilitychange", cancelPress);
 
 async function loadMenu() {
   try {
-    const response = await fetch("/menu.json");
+    const response = await fetch("/menu.json", { cache: "no-cache" });
     if (!response.ok) throw new Error();
     catalog = await response.json();
     initShop(catalog, { onCartChange: updateCart, onBrowse: browse });

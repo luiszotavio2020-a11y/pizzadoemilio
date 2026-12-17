@@ -2,145 +2,429 @@
   {
     "id": "calabresa",
     "name": "Calabresa",
-    "price": 3800,
-    "description": "Mussarela, calabresa em rodelas e temperos.",
-    "category": "Clássicas",
-    "image": "/img/calabresa.webp",
-    "ingredients": ["Mussarela", "Calabresa", "Temperos"]
-  },
-  {
-    "id": "frango-catupiry",
-    "name": "Frango com Catupiry",
-    "price": 4500,
-    "description": "Mussarela, frango desfiado, Catupiry e temperos.",
-    "category": "Especiais",
-    "image": "/img/frango-catupiry.webp",
-    "ingredients": ["Mussarela", "Frango", "Catupiry", "Temperos"]
-  },
-  {
-    "id": "marguerita",
-    "name": "Marguerita",
-    "price": 3800,
-    "description": "Mussarela, tomate e folhas de manjericão.",
-    "category": "Clássicas",
-    "image": "/img/marguerita.webp",
-    "ingredients": ["Mussarela", "Tomate", "Manjericão"]
+    "category": "Grandes",
+    "variant": "Grande",
+    "price": 4999,
+    "previousPrice": 5500,
+    "description": "Molho, mussarela, calabresa, cebola, milho e orégano.",
+    "image": "/img/calabresa.webp"
   },
   {
     "id": "mussarela",
     "name": "Mussarela",
-    "price": 3800,
-    "description": "Uma camada generosa de mussarela com temperos.",
-    "category": "Clássicas",
-    "image": "/img/mussarela.webp",
-    "ingredients": ["Mussarela", "Temperos"]
-  },
-  {
-    "id": "bacon",
-    "name": "Bacon",
-    "price": 3800,
-    "description": "Mussarela, bacon e temperos.",
-    "category": "Clássicas",
-    "image": "/img/bacon.webp",
-    "ingredients": ["Mussarela", "Bacon", "Temperos"]
+    "category": "Grandes",
+    "variant": "Grande",
+    "price": 4500,
+    "previousPrice": 5800,
+    "description": "Mussarela e temperos em oito fatias.",
+    "image": "/img/mussarela.webp"
   },
   {
     "id": "mista",
     "name": "Mista",
-    "price": 3800,
-    "description": "Mussarela, presunto e calabresa.",
-    "category": "Clássicas",
-    "image": "/img/mista.webp",
-    "ingredients": ["Mussarela", "Presunto", "Calabresa"]
+    "category": "Grandes",
+    "variant": "Grande",
+    "price": 4799,
+    "previousPrice": 6500,
+    "description": "Molho especial, mussarela, presunto, calabresa, tomate, pimentão, milho e orégano.",
+    "image": "/img/mista.webp"
   },
   {
-    "id": "calabresa-com-cheddar",
-    "name": "Calabresa com cheddar",
-    "price": 4000,
-    "description": "Mussarela e calabresa com cheddar.",
-    "category": "Especiais",
-    "image": "/img/calabresa-com-cheddar.webp",
-    "ingredients": ["Mussarela", "Calabresa", "Cheddar"]
+    "id": "portuguesa",
+    "name": "Portuguesa",
+    "category": "Grandes",
+    "variant": "Grande",
+    "price": 4799,
+    "previousPrice": 5500,
+    "description": "Molho, mussarela, presunto, ovo, tomate, pimentão, milho, azeitona e orégano."
   },
   {
-    "id": "mega-mista",
-    "name": "Mega Mista (grande)",
-    "price": 5000,
-    "description": "Pizza grande com mussarela, calabresa, presunto e ovo.",
-    "category": "Especiais",
-    "image": "/img/mega-mista.webp",
-    "ingredients": ["Mussarela", "Calabresa", "Presunto", "Ovo"]
+    "id": "3-queijos",
+    "name": "Três Queijos",
+    "category": "Grandes",
+    "variant": "Grande",
+    "price": 4799,
+    "previousPrice": 5500,
+    "description": "Mussarela, cheddar e Catupiry."
+  },
+  {
+    "id": "lombinho",
+    "name": "Lombinho",
+    "category": "Grandes",
+    "variant": "Grande",
+    "price": 4799,
+    "previousPrice": 5000,
+    "description": "Molho especial, mussarela, lombinho, cebola, azeitona, milho e orégano."
+  },
+  {
+    "id": "calabresa-mussarela",
+    "name": "Calabresa e Mussarela",
+    "category": "Grandes",
+    "variant": "Grande meio a meio",
+    "price": 4900,
+    "previousPrice": 7500,
+    "description": "Metade calabresa e metade mussarela.",
+    "half": true,
+    "featured": true
+  },
+  {
+    "id": "calabresa-portuguesa",
+    "name": "Calabresa e Portuguesa",
+    "category": "Grandes",
+    "variant": "Grande meio a meio",
+    "price": 6500,
+    "previousPrice": 9900,
+    "description": "Calabresa em uma metade e portuguesa com presunto e ovo na outra.",
+    "half": true,
+    "featured": true,
+    "ingredients": [
+      "Molho",
+      "Mussarela",
+      "Tomate",
+      "Cebola",
+      "Pimentão",
+      "Milho",
+      "Azeitona",
+      "Orégano"
+    ]
+  },
+  {
+    "id": "calabresa-mista",
+    "name": "Calabresa e Mista",
+    "category": "Grandes",
+    "variant": "Grande meio a meio",
+    "price": 4799,
+    "previousPrice": 6800,
+    "description": "Metade calabresa e metade mista, com presunto e mussarela.",
+    "half": true,
+    "featured": true
   },
   {
     "id": "calabresa-3-queijos",
-    "name": "Calabresa e 3 queijos",
-    "price": 3800,
-    "description": "Meia calabresa, meia mussarela com cheddar e Catupiry.",
-    "category": "Meio a meio",
+    "name": "Calabresa e Três Queijos",
+    "category": "Grandes",
+    "variant": "Grande meio a meio",
+    "price": 4799,
+    "previousPrice": 5000,
+    "description": "Calabresa de um lado e mussarela, cheddar e Catupiry do outro.",
     "image": "/img/calabresa-3-queijos.webp",
-    "ingredients": ["Calabresa", "Mussarela", "Cheddar", "Catupiry"]
-  },
-  {
-    "id": "calabresa-bacon",
-    "name": "Calabresa e bacon",
-    "price": 3800,
-    "description": "Meia calabresa, meia bacon, com mussarela e temperos.",
-    "category": "Meio a meio",
-    "image": "/img/calabresa-bacon.webp",
-    "ingredients": ["Calabresa", "Bacon", "Mussarela", "Temperos"]
-  },
-  {
-    "id": "portuguesa-lombinho",
-    "name": "Portuguesa e lombinho canadense",
-    "price": 3800,
-    "description": "Meia portuguesa com presunto e ovo, meia lombinho canadense, com mussarela.",
-    "category": "Meio a meio",
-    "image": "/img/portuguesa-lombinho.webp",
-    "ingredients": ["Mussarela", "Presunto", "Ovo", "Lombinho canadense"]
+    "half": true,
+    "ingredients": [
+      "Molho",
+      "Cebola",
+      "Pimentão",
+      "Tomate",
+      "Milho",
+      "Azeitona",
+      "Orégano"
+    ]
   },
   {
     "id": "mussarela-portuguesa",
-    "name": "Mussarela e portuguesa",
-    "price": 3800,
-    "description": "Meia mussarela, meia portuguesa com presunto, ovo e temperos.",
-    "category": "Meio a meio",
+    "name": "Mussarela e Portuguesa",
+    "category": "Grandes",
+    "variant": "Grande meio a meio",
+    "price": 4799,
+    "previousPrice": 5000,
+    "description": "Mussarela nas duas metades, com presunto e ovo na portuguesa.",
     "image": "/img/mussarela-portuguesa.webp",
-    "ingredients": ["Mussarela", "Presunto", "Ovo", "Temperos"]
+    "half": true,
+    "ingredients": [
+      "Molho especial",
+      "Tomate",
+      "Pimentão",
+      "Milho",
+      "Orégano"
+    ]
   },
   {
     "id": "portuguesa-3-queijos",
-    "name": "Portuguesa e 3 queijos",
-    "price": 3800,
-    "description": "Meia portuguesa com presunto e ovo, meia mussarela com cheddar e Catupiry.",
-    "category": "Meio a meio",
+    "name": "Portuguesa e Três Queijos",
+    "category": "Grandes",
+    "variant": "Grande meio a meio",
+    "price": 4799,
+    "previousPrice": 5500,
+    "description": "Metade portuguesa e metade de mussarela, cheddar e Catupiry.",
     "image": "/img/portuguesa-3-queijos.webp",
-    "ingredients": ["Mussarela", "Presunto", "Ovo", "Cheddar", "Catupiry"]
+    "half": true,
+    "ingredients": [
+      "Molho",
+      "Tomate",
+      "Pimentão",
+      "Milho",
+      "Azeitona",
+      "Orégano"
+    ]
   },
   {
     "id": "lombinho-calabresa",
-    "name": "Lombinho e calabresa",
-    "price": 3800,
-    "description": "Meia lombinho canadense, meia calabresa, com mussarela e temperos.",
-    "category": "Meio a meio",
+    "name": "Lombinho e Calabresa",
+    "category": "Grandes",
+    "variant": "Grande meio a meio",
+    "price": 4799,
+    "previousPrice": 6500,
+    "description": "Metade lombinho e metade calabresa.",
     "image": "/img/lombinho-calabresa.webp",
-    "ingredients": ["Mussarela", "Lombinho canadense", "Calabresa", "Temperos"]
+    "half": true
   },
   {
-    "id": "bacon-3-queijos",
-    "name": "Bacon e 3 queijos",
-    "price": 3800,
-    "description": "Meia bacon, meia mussarela com cheddar e Catupiry.",
-    "category": "Meio a meio",
+    "id": "portuguesa-lombinho",
+    "name": "Portuguesa e Lombinho",
+    "category": "Grandes",
+    "variant": "Grande meio a meio",
+    "price": 4799,
+    "description": "Metade portuguesa e metade lombinho.",
+    "image": "/img/portuguesa-lombinho.webp",
+    "half": true
+  },
+  {
+    "id": "portuguesa-bacon",
+    "name": "Portuguesa e Bacon",
+    "category": "Grandes",
+    "variant": "Grande meio a meio",
+    "price": 4799,
+    "description": "Metade portuguesa e metade bacon.",
+    "half": true
+  },
+  {
+    "id": "lombinho-mista",
+    "name": "Lombinho e Mista",
+    "category": "Grandes",
+    "variant": "Grande meio a meio",
+    "price": 4799,
+    "description": "Metade lombinho e metade mista.",
+    "half": true
+  },
+  {
+    "id": "mussarela-mista",
+    "name": "Mussarela e Mista",
+    "category": "Grandes",
+    "variant": "Grande meio a meio",
+    "price": 5800,
+    "description": "Metade mussarela e metade mista.",
+    "half": true
+  },
+  {
+    "id": "familia-calabresa",
+    "name": "Calabresa",
+    "category": "Família",
+    "variant": "Família",
+    "price": 6375,
+    "previousPrice": 7500,
+    "description": "Calabresa, mussarela, cebola, milho e orégano.",
+    "image": "/img/calabresa.webp"
+  },
+  {
+    "id": "familia-mussarela",
+    "name": "Mussarela",
+    "category": "Família",
+    "variant": "Família",
+    "price": 6000,
+    "description": "Uma camada generosa de mussarela com temperos.",
+    "image": "/img/mussarela.webp"
+  },
+  {
+    "id": "familia-mista",
+    "name": "Mista",
+    "category": "Família",
+    "variant": "Família",
+    "price": 6300,
+    "previousPrice": 7500,
+    "description": "Mussarela, presunto e calabresa.",
+    "image": "/img/mista.webp"
+  },
+  {
+    "id": "familia-bacon",
+    "name": "Bacon",
+    "category": "Família",
+    "variant": "Família",
+    "price": 5999,
+    "previousPrice": 8000,
+    "description": "Mussarela, bacon e temperos.",
+    "image": "/img/bacon.webp"
+  },
+  {
+    "id": "familia-calabresa-bacon",
+    "name": "Calabresa e Bacon",
+    "category": "Família",
+    "variant": "Família meio a meio",
+    "price": 6400,
+    "description": "Metade calabresa e metade bacon.",
+    "image": "/img/calabresa-bacon.webp",
+    "half": true
+  },
+  {
+    "id": "familia-bacon-3-queijos",
+    "name": "Bacon e Três Queijos",
+    "category": "Família",
+    "variant": "Família meio a meio",
+    "price": 5999,
+    "previousPrice": 7000,
+    "description": "Metade bacon e metade de mussarela, cheddar e Catupiry.",
     "image": "/img/bacon-3-queijos.webp",
-    "ingredients": ["Mussarela", "Bacon", "Cheddar", "Catupiry"]
+    "half": true
   },
   {
-    "id": "bacon-marguerita",
-    "name": "Bacon e marguerita",
-    "price": 3800,
-    "description": "Meia bacon, meia marguerita, com mussarela, tomate e manjericão.",
-    "category": "Meio a meio",
-    "image": "/img/bacon-marguerita.webp",
-    "ingredients": ["Mussarela", "Bacon", "Tomate", "Manjericão", "Temperos"]
+    "id": "familia-calabresa-3-queijos",
+    "name": "Calabresa e Três Queijos",
+    "category": "Família",
+    "variant": "Família meio a meio",
+    "price": 6400,
+    "description": "Metade calabresa e metade de mussarela, cheddar e Catupiry.",
+    "image": "/img/calabresa-3-queijos.webp",
+    "half": true
+  },
+  {
+    "id": "familia-calabresa-portuguesa",
+    "name": "Calabresa e Portuguesa",
+    "category": "Família",
+    "variant": "Família meio a meio",
+    "price": 7500,
+    "previousPrice": 8000,
+    "description": "Metade calabresa e metade portuguesa, com bastante queijo.",
+    "half": true
+  },
+  {
+    "id": "familia-calabresa-marguerita",
+    "name": "Calabresa e Marguerita",
+    "category": "Família",
+    "variant": "Família meio a meio",
+    "price": 5999,
+    "previousPrice": 8000,
+    "description": "Metade calabresa e metade marguerita, com tomate e manjericão.",
+    "half": true
+  },
+  {
+    "id": "familia-calabresa-mussarela",
+    "name": "Calabresa e Mussarela",
+    "category": "Família",
+    "variant": "Família meio a meio",
+    "price": 6400,
+    "description": "Metade calabresa e metade mussarela.",
+    "half": true
+  },
+  {
+    "id": "familia-portuguesa-mista",
+    "name": "Portuguesa e Mista",
+    "category": "Família",
+    "variant": "Família meio a meio",
+    "price": 6400,
+    "description": "Metade portuguesa e metade mista.",
+    "half": true
+  },
+  {
+    "id": "combo-meia-calabresa-mista",
+    "name": "Calabresa e Mista",
+    "category": "Combos",
+    "variant": "Meio a meio + Garoto 1 L",
+    "price": 6000,
+    "previousPrice": 6500,
+    "description": "Uma pizza de dois sabores com um refrigerante Garoto de 1 L."
+  },
+  {
+    "id": "combo-meia-calabresa-portuguesa",
+    "name": "Calabresa e Portuguesa",
+    "category": "Combos",
+    "variant": "Meio a meio + Garoto 1 L",
+    "price": 6000,
+    "description": "Uma pizza de dois sabores com um refrigerante Garoto de 1 L."
+  },
+  {
+    "id": "combo-calabresa-mussarela",
+    "name": "Calabresa e Mussarela",
+    "category": "Combos",
+    "variant": "2 pizzas grandes + Garoto 1 L",
+    "price": 9500,
+    "description": "Uma calabresa com cebola e milho e uma mussarela com tomate, pimentão e milho."
+  },
+  {
+    "id": "combo-calabresa-portuguesa",
+    "name": "Calabresa e Portuguesa",
+    "category": "Combos",
+    "variant": "2 pizzas grandes + Garoto 1 L",
+    "price": 9500,
+    "description": "Uma calabresa e uma portuguesa, ambas grandes."
+  },
+  {
+    "id": "combo-calabresa-mista",
+    "name": "Calabresa e Mista",
+    "category": "Combos",
+    "variant": "2 pizzas + Garoto 1 L",
+    "price": 9500,
+    "description": "Uma pizza de calabresa e uma mista."
+  },
+  {
+    "id": "combo-mista-portuguesa",
+    "name": "Mista e Portuguesa",
+    "category": "Combos",
+    "variant": "2 pizzas + Garoto 1 L",
+    "price": 9500,
+    "description": "Uma pizza mista e uma portuguesa."
+  },
+  {
+    "id": "combo-calabresa-3-queijos",
+    "name": "Calabresa e Três Queijos",
+    "category": "Combos",
+    "variant": "2 pizzas grandes + Coca-Cola 1,5 L",
+    "price": 9999,
+    "description": "Uma calabresa e uma três queijos, ambas grandes."
+  },
+  {
+    "id": "combo-calabresa-bacon",
+    "name": "Calabresa e Bacon",
+    "category": "Combos",
+    "variant": "2 pizzas grandes + Coca-Cola 1,5 L",
+    "price": 9999,
+    "previousPrice": 11999,
+    "description": "Uma calabresa e uma de bacon, ambas grandes."
+  },
+  {
+    "id": "combo-mussarela-especial",
+    "name": "Mussarela Especial",
+    "category": "Combos",
+    "variant": "2 pizzas",
+    "price": 9500,
+    "description": "Duas pizzas de mussarela especial."
+  },
+  {
+    "id": "combo-trio",
+    "name": "Trio da Casa",
+    "category": "Combos",
+    "variant": "3 pizzas + Garoto 1 L",
+    "price": 15000,
+    "description": "Uma calabresa, uma mista e uma meio a meio de calabresa e portuguesa."
+  },
+  {
+    "id": "coca-cola-1500",
+    "name": "Coca-Cola",
+    "category": "Bebidas",
+    "variant": "1,5 L",
+    "price": 1600,
+    "previousPrice": 1800,
+    "description": ""
+  },
+  {
+    "id": "garoto-1000",
+    "name": "Garoto",
+    "category": "Bebidas",
+    "variant": "1 L",
+    "price": 900,
+    "description": ""
+  },
+  {
+    "id": "pepsi-1000",
+    "name": "Pepsi",
+    "category": "Bebidas",
+    "variant": "1 L",
+    "price": 1100,
+    "description": ""
+  },
+  {
+    "id": "tuchaua-1500",
+    "name": "Tuchaua",
+    "category": "Bebidas",
+    "variant": "1,5 L",
+    "price": 1300,
+    "description": ""
   }
 ]

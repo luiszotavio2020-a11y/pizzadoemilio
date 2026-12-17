@@ -253,7 +253,7 @@ class SecurityTests(unittest.TestCase):
         self.request(path + "/collect", {}, auth, status=409)
         self.db.update_order.assert_not_called()
         self.request(path + "/fee", {"fee": 500}, auth)
-        self.assertEqual(row["total"], 4300)
+        self.assertEqual(row["total"], 5499)
         self.assertIsNone(row["paid_at"])
         self.request(path + "/fee", {"fee": 0}, auth, status=409)
         self.request(path + "/confirm", {}, auth)
@@ -279,7 +279,7 @@ class SecurityTests(unittest.TestCase):
         self.request("/api/orders", data, status=409)
         data["deliveryFee"] = 500
         oid, _, method, items, total, *_ = server.order_input(data)
-        self.assertEqual(total, 4300)
+        self.assertEqual(total, 5499)
         result = {"id": "CHEC_test", "links": [{"rel": "PAY", "href": "https://checkout.pagbank.com.br"}]}
         server.payment_request.return_value = result
         server.pagbank_checkout({**data, "id": oid, "method": method, "items": items, "delivery_fee": 500})
@@ -311,10 +311,41 @@ class SecurityTests(unittest.TestCase):
         migrated, _ = self.request("/api/orders/history", {"ids": [oid]}, auth)
         self.assertEqual(migrated["Set-Cookie"].split(";")[0], cookie.split(";")[0])
 
+    def test_catalog_and_order_variants(self):
+        products = json.loads((server.PUBLIC / "menu.json").read_text())
+        self.assertEqual(len(products), len({p["id"] for p in products}))
+        self.assertEqual(len(products), len({(p["name"], p["variant"]) for p in products}))
+        for p in products:
+            with self.subTest(product=p["id"]):
+                self.assertIs(type(p["price"]), int)
+                self.assertGreater(p["price"], 0)
+                if "previousPrice" in p:
+                    self.assertGreater(p["previousPrice"], p["price"])
+                if p.get("image"):
+                    self.assertTrue((server.PUBLIC / p["image"].lstrip("/")).is_file())
+                data = {**self.delivery(), "fulfillment": "pickup",
+                        "items": [{"id": p["id"], "quantity": 3, "price": 1}]}
+                lines, total = server.order_input(data)[3:5]
+                self.assertEqual(total, 3 * p["price"])
+                self.assertIn(p["variant"], lines[0]["name"])
+                self.assertIn(p["name"], lines[0]["name"])
+
+    def test_minimum_excludes_delivery_and_stale_subtotal(self):
+        data = {**self.delivery(), "deliveryFee": 1500,
+                "items": [{"id": "garoto-1000", "quantity": 1}]}
+        self.db.delivery_fee.return_value = 1500
+        self.request("/api/orders", data, status=400)
+        data["items"].append({"id": "pepsi-1000", "quantity": 1})
+        self.request("/api/orders", {**data, "subtotal": 2100}, status=409)
+        self.db.create_order.assert_not_called()
+        lines, total = server.order_input({**data, "subtotal": 2000})[3:5]
+        self.assertEqual(total, 3500)
+        self.assertEqual([line["name"] for line in lines], ["Garoto 1 L", "Pepsi 1 L"])
+
     def test_server_calculates_total_and_protects_online_orders(self):
         data = {"requestId": str(uuid.uuid4()), "method": "pix", "name": "Exemplo",
                 "items": [{"id": "calabresa", "quantity": 2, "price": 1}]}
-        self.assertEqual(server.order_input(data)[4], 7600)
+        self.assertEqual(server.order_input(data)[4], 9998)
         oid = str(uuid.uuid4())
         self.db.order.return_value = {"channel": "online", "paid_at": None}
         auth = {"Authorization": "Bearer " + self.password}

@@ -241,7 +241,7 @@ svg.ui-icon {
   background: var(--cream);
 }
 .pizza-card {
-  scroll-margin-top: 138px;
+  scroll-margin-top: calc(var(--filter-height, 130px) + 46px);
 }
 .filter-bar .filter:focus-visible {
   outline-offset: -3px;
@@ -351,10 +351,52 @@ svg.ui-icon {
   background: #ecefe4;
   border-color: #b5c4b4;
 }
+.menu-group + .menu-group {
+  margin-top: clamp(28px, 3vw, 42px);
+}
+.group-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 0 15px;
+  background: var(--cream);
+}
+@media (min-height: 600px) {
+  .group-title {
+    position: sticky;
+    top: calc(var(--filter-height, 130px) - 1px);
+    z-index: 2;
+  }
+}
+.group-title h2 {
+  margin: 0;
+  color: var(--dark-green);
+  font: 400 clamp(23px, 2vw, 29px)/1.12 var(--serif);
+  letter-spacing: -0.65px;
+  text-wrap: balance;
+}
+.group-title::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+.group-title span {
+  order: 1;
+  font-size: 14px;
+  color: var(--muted);
+  white-space: nowrap;
+  font-weight: 550;
+}
 .product-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 17px;
+}
+@media (min-width: 1151px) {
+  .product-grid:has(> :nth-child(4):last-child) {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 .pizza-card {
   position: relative;
@@ -389,29 +431,41 @@ svg.ui-icon {
 .pizza-card:hover .food-picture img {
   transform: scale(1.025);
 }
-.kind {
-  position: absolute;
-  left: 10px;
-  top: 10px;
-  background: #fff9e8;
-  color: #36412e;
-  border-radius: 5px;
-  padding: 4px 8px;
-  display: flex;
+.highlight {
+  display: inline-flex;
+  align-self: flex-start;
   align-items: center;
-  gap: 4px;
-  font-size: 10px;
-  font-weight: 750;
+  gap: 5px;
+  padding: 4px 7px;
+  margin-bottom: 9px;
+  color: #70400c;
+  background: #ffedbc;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 700;
+}
+.combo-detail {
+  margin-top: 8px;
+  color: var(--green);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.32;
+}
+.prices {
+  display: grid;
   line-height: 1.2;
-  box-shadow: 0 1px 3px #1c170b16;
+  gap: 2px;
+  white-space: nowrap;
 }
-.kind.special {
-  background: #ffe3a2;
-  color: #563b12;
+.prices s, .em-unit-price s {
+  font-weight: 500;
+  font-size: 13px;
+  color: var(--muted);
 }
-.kind svg {
-  width: 12px;
-  height: 12px;
+.side-minimum {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 0 0 12px;
 }
 .pizza-info {
   display: flex;
@@ -419,7 +473,7 @@ svg.ui-icon {
   flex: 1;
   padding: 14px 15px 13px;
 }
-.pizza-info h2 {
+.pizza-info h3 {
   margin: 0;
   font: 400 clamp(20px, 1.52vw, 25px) / 1.12 var(--serif);
   letter-spacing: -0.65px;
@@ -449,10 +503,12 @@ svg.ui-icon {
 }
 .pizza-info p {
   margin: 7px 0 15px;
-  min-height: 2.8em;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.43;
   color: var(--muted);
+}
+.pizza-info:not(:has(p)) .price-line {
+  padding-top: 14px;
 }
 .price-line {
   margin-top: auto;
@@ -461,7 +517,7 @@ svg.ui-icon {
   justify-content: space-between;
   gap: 4px;
 }
-.price-line > strong {
+.prices strong {
   font-size: 17px;
   letter-spacing: -0.65px;
   font-weight: 750;
@@ -824,7 +880,7 @@ svg.ui-icon {
   .cart-side {
     display: none;
   }
-  .pizza-info h2 {
+  .pizza-info h3 {
     font-size: 20px;
   }
   .filter {
@@ -947,28 +1003,32 @@ svg.ui-icon {
   .food-picture {
     aspect-ratio: 1.42;
   }
-  .kind {
-    left: 7px;
-    top: 7px;
-    padding: 3px 5px;
-    font-size: 9px;
+  .group-title {
+    padding: 3px 0 12px;
+    gap: 8px;
   }
-  .kind svg {
-    width: 10px;
-    height: 10px;
+  .group-title h2 {
+    font-size: clamp(19px, 5.3vw, 24px);
+    letter-spacing: -0.5px;
+  }
+  .group-title span, .combo-detail {
+    font-size: 13px;
+  }
+  .prices s {
+    font-size: 12px;
   }
   .pizza-info {
     padding: 11px 10px;
   }
-  .pizza-info h2 {
+  .pizza-info h3 {
     font-size: 20px;
     letter-spacing: -0.6px;
   }
   .pizza-info p {
-    font-size: 12px;
+    font-size: 13px;
     margin: 6px 0 10px;
   }
-  .price-line > strong {
+  .prices strong {
     font-size: 15px;
   }
   .quick-add,
@@ -1004,7 +1064,7 @@ svg.ui-icon {
   .nav-order-text {
     font-size: 11px;
   }
-  .pizza-info h2 {
+  .pizza-info h3 {
     font-size: 18px;
   }
 }
@@ -1015,16 +1075,13 @@ svg.ui-icon {
     font-size: 16px;
   }
   .search-box input::placeholder {
-    font-size: 13px;
+    font-size: 12px;
   }
   .filter-bar {
     gap: 6px;
   }
   .menu-tools {
     padding-block: 10px 12px;
-  }
-  .pizza-card {
-    scroll-margin-top: 115px;
   }
   .mobile-bag {
     min-height: 53px;
@@ -1045,6 +1102,18 @@ svg.ui-icon {
   }
 }
 @media (max-width: 600px) {
+  .pizza-card.has-photo:nth-child(odd):has(+ .pizza-card:not(.has-photo)) {
+    grid-column: 1 / -1;
+    flex-direction: row;
+  }
+  .pizza-card.has-photo:nth-child(odd):has(+ .pizza-card:not(.has-photo)) .food-picture {
+    flex: 0 0 39%;
+    aspect-ratio: auto;
+  }
+  .pizza-card.has-photo:nth-child(odd):has(+ .pizza-card:not(.has-photo)) .food-picture img {
+    position: absolute;
+    inset: 0;
+  }
   .filter {
     flex: 1 1 auto;
     min-height: 38px;
@@ -1079,21 +1148,27 @@ svg.ui-icon {
   .pizza-info p {
     margin-bottom: 12px;
   }
-  .price-line > strong {
+  .prices strong {
     white-space: nowrap;
   }
   .filter-bar {
     justify-content: space-between;
+    gap: 4px;
   }
 }
-@media (max-width: 420px) {
+@media (max-width: 500px) {
   .filter [data-icon] {
     display: none;
   }
   .filter {
-    padding: 8px 5px;
-    font-size: clamp(11px, 3.3vw, 13px);
+    padding: 8px 4px;
+    font-size: clamp(11px, 3.25vw, 13px);
   }
+}
+@media (max-width: 370px) {
+  .filter { padding-inline: 3px; }
+  .group-title span { font-size: 12px; }
+  .group-title h2 { font-size: 18px; }
 }
 @media (max-height: 465px) {
   .menu-tools {

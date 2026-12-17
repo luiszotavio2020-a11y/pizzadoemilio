@@ -185,12 +185,12 @@ def order_input(data):
         raise Problem(400, "Escolha uma forma de pagamento.")
     cart = data.get("items")
     if not isinstance(cart, list) or not 1 <= len(cart) <= 99:
-        raise Problem(400, "Adicione de uma a 99 pizzas ao pedido.")
+        raise Problem(400, "Adicione de 1 a 99 itens ao pedido.")
     catalog = {item["id"]: item for item in json.loads((PUBLIC / "menu.json").read_text())}
     lines = []
     for item in cart:
         if not isinstance(item, dict) or not isinstance(item.get("id"), str) or item["id"] not in catalog:
-            raise Problem(400, "Uma das pizzas está indisponível. Revise a sacola.")
+            raise Problem(400, "Um dos itens está indisponível. Revise a sacola.")
         product = catalog[item["id"]]
         quantity = item.get("quantity")
         if type(quantity) is not int or not 1 <= quantity <= 99:
@@ -198,14 +198,21 @@ def order_input(data):
         note = item.get("note", "")
         if not valid_text(note, 250):
             raise Problem(400, "Use até 250 caracteres na observação.")
+        separator = " " if product["category"] == "Bebidas" else " · "
         lines.append({
-            "id": product["id"], "name": product["name"], "price": product["price"],
+            "id": product["id"], "name": product["name"] + separator + product["variant"],
+            "price": product["price"],
             "quantity": quantity, "note": note.strip(),
         })
     if sum(item["quantity"] for item in lines) > 99:
-        raise Problem(400, "O limite é de 99 pizzas por pedido.")
+        raise Problem(400, "O limite é de 99 itens por pedido.")
+    subtotal = sum(item["price"] * item["quantity"] for item in lines)
+    if subtotal < 2000:
+        raise Problem(400, "O pedido mínimo é de R$ 20,00 em produtos.")
+    if data.get("subtotal", subtotal) != subtotal:
+        raise Problem(409, "Os preços mudaram. Atualize a página e confira sua sacola.")
     fulfillment = fulfillment_input(data)
-    total = sum(item["price"] * item["quantity"] for item in lines) + (fulfillment["delivery_fee"] or 0)
+    total = subtotal + (fulfillment["delivery_fee"] or 0)
     change_for = data.get("changeFor")
     if change_for is not None and (
         method != "cash" or fulfillment["delivery_fee"] is None

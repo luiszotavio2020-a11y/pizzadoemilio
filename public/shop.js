@@ -1,3 +1,4 @@
+import { isPizza, minimumOrder, orderName, sizeLabel } from "./catalog.js";
 import { enableProfile, preferences, privacyReady, version } from "./privacy.js";
 
 const money = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
@@ -88,7 +89,7 @@ let hooks = {},
   opener;
 let flow = "",
   productId,
-  originalNote = null,
+  originalItem = null,
   activeReceipt = null;
 let productQty = 1,
   checkoutBusy = false,
@@ -251,7 +252,7 @@ function restoreCart() {
 function snapshot() {
   const items = cart.map((row) => {
     const item = catalog.get(row.id);
-    return { ...row, name: item.name, price: item.price, image: item.image };
+    return { ...row, name: orderName(item), price: item.price, image: item.image };
   });
   return {
     items,
@@ -266,7 +267,7 @@ function publishCart() {
 export function adjustItem(id, delta, note = "") {
   if (!catalog.has(id) || !Number.isInteger(delta) || delta === 0 || checkoutBusy) return false;
   if (delta > 0 && snapshot().count + delta > 99) {
-    notify("O limite é de 99 pizzas por pedido.");
+    notify("O limite é de 99 itens por pedido.");
     return false;
   }
   const item = cart.find((row) => row.id === id && row.note === note);
@@ -316,7 +317,7 @@ function closeShop() {
 }
 function goBack() {
   if (checkoutBusy) return;
-  if (flow === "checkout" || (flow === "product" && originalNote !== null)) openCart();
+  if (flow === "checkout" || (flow === "product" && originalItem !== null)) openCart();
   else if (flow === "receipt") openOrders();
   else closeShop();
 }
@@ -331,12 +332,29 @@ function emptyState(symbol, heading, message) {
 }
 function initializeProduct(id, note = null) {
   if (!catalog.has(id) || checkoutBusy) return;
-  const item = catalog.get(id);
+  originalItem = note === null ? null : cart.find((row) => row.id === id && row.note === note) || null;
+  productQty = originalItem?.qty ?? 1;
+  renderProduct(id, note || "");
+}
+
+function renderProduct(id, note) {
   productId = id;
-  originalNote = note;
-  const original = note === null ? null : cart.find((row) => row.id === id && row.note === note);
-  productQty = original?.qty ?? 1;
-  const max = 99 - snapshot().count + (original?.qty ?? 0);
+  const item = catalog.get(id);
+  const max = 99 - snapshot().count + (originalItem?.qty ?? 0);
+  const sizes = isPizza(item)
+    ? [...catalog.values()].filter((other) => isPizza(other) && other.name === item.name && other.half === item.half)
+    : [];
+  const options = sizes.length > 1
+    ? `<fieldset class="em-sizes"><legend>Tamanho</legend>
+      <div>${sizes.map((size) => `<button type="button" data-shop="size" data-id="${html(size.id)}" aria-pressed="${size.id === id}">
+        <strong>${size.category === "Grandes" ? "Grande" : "Família"}</strong>
+        <small>${sizeLabel(size)}</small><b>${formatPrice(size.price)}</b>
+      </button>`).join("")}</div>
+    </fieldset>` : "";
+  const variant = [item.variant, sizeLabel(item)].filter(Boolean).join(" · ");
+  const extra = item.ingredients?.length
+    ? `<p class="em-ingredients">Também leva ${html(new Intl.ListFormat("pt-BR").format(item.ingredients).toLowerCase())}.</p>`
+    : "";
   const image = item.image
     ? `<div class="em-product-photo"><img src="${html(item.image)}" alt="${html(item.name)}"></div>`
     : "";
@@ -345,11 +363,16 @@ function initializeProduct(id, note = null) {
     "detail",
     `
     <div class="em-product-scroll">
-      <div class="em-product-top">${image}<div class="em-product-controls">${note !== null ? `<button type="button" class="em-icon-btn" data-shop="cart" aria-label="Voltar para a sacola">${icon("back")}</button>` : "<span></span>"}<button type="button" class="em-icon-btn" data-shop="close" aria-label="Fechar">${icon("close")}</button></div></div>
-      <div class="em-product-body"><div class="em-product-heading"><h2 tabindex="-1" id="em-title">${html(item.name)}</h2><b>${formatPrice(item.price)}</b></div>
+      <div class="em-product-top">${image}<div class="em-product-controls">${originalItem ? `<button type="button" class="em-icon-btn" data-shop="cart" aria-label="Voltar para a sacola">${icon("back")}</button>` : "<span></span>"}<button type="button" class="em-icon-btn" data-shop="close" aria-label="Fechar">${icon("close")}</button></div></div>
+      <div class="em-product-body">
+      <div class="em-variant">${html(variant)}</div>
+      <div class="em-product-heading"><h2 tabindex="-1" id="em-title">${html(item.name)}</h2>
+        <div class="em-unit-price">${item.previousPrice ? `<s>${formatPrice(item.previousPrice)}</s>` : ""}<b>${formatPrice(item.price)}</b></div>
+      </div>
       ${item.description ? `<p>${html(item.description)}</p>` : ""}
-      <div class="em-product-form"><label for="em-note">Observações <span>Opcional</span></label><textarea id="em-note" rows="2" maxlength="250" placeholder="Ex.: retirar um ingrediente">${html(note ?? "")}</textarea></div></div>
-    </div><footer class="em-footer em-product-foot">${stepper(productQty, "product-minus", "product-plus", item.name, "", 1, max)}<button type="button" class="em-button em-product-submit" data-shop="add" ${max < 1 ? "disabled" : ""}><span>${original ? "Salvar alterações" : "Adicionar à sacola"}</span><b>${formatPrice(item.price * productQty)}</b></button></footer>`,
+      ${extra}${options}
+      <div class="em-product-form"><label for="em-note">Observações <span>Opcional</span></label><textarea id="em-note" rows="2" maxlength="250" placeholder="Alguma observação sobre este item?">${html(note ?? "")}</textarea></div></div>
+    </div><footer class="em-footer em-product-foot">${stepper(productQty, "product-minus", "product-plus", item.name, "", 1, max)}<button type="button" class="em-button em-product-submit" data-shop="add" ${max < 1 ? "disabled" : ""}><span>${originalItem ? "Salvar alterações" : "Adicionar à sacola"}</span><b>${formatPrice(item.price * productQty)}</b></button></footer>`,
   );
 }
 export function openProduct(id) {
@@ -357,8 +380,7 @@ export function openProduct(id) {
 }
 function changeProduct(delta) {
   const item = catalog.get(productId);
-  const original = cart.find((row) => row.id === productId && row.note === originalNote);
-  const max = 99 - snapshot().count + (original?.qty ?? 0);
+  const max = 99 - snapshot().count + (originalItem?.qty ?? 0);
   productQty = Math.max(1, Math.min(max, productQty + delta));
   const step = dialog.querySelector(".em-stepper");
   step.querySelector("output").textContent = productQty;
@@ -369,19 +391,18 @@ function changeProduct(delta) {
 function addProduct() {
   const note = dialog.querySelector("#em-note").value.trim();
   const item = catalog.get(productId);
-  const original = cart.find((row) => row.id === productId && row.note === originalNote);
-  if (snapshot().count - (original?.qty ?? 0) + productQty > 99) {
-    notify("O limite é de 99 pizzas por pedido.");
+  if (snapshot().count - (originalItem?.qty ?? 0) + productQty > 99) {
+    notify("O limite é de 99 itens por pedido.");
     return;
   }
-  if (original) cart.splice(cart.indexOf(original), 1);
+  if (originalItem) cart.splice(cart.indexOf(originalItem), 1);
   adjustItem(productId, productQty, note);
-  if (originalNote !== null) {
+  if (originalItem !== null) {
     openCart();
     return;
   }
   closeShop();
-  notify(`${item.name} na sacola.`, true);
+  notify(`${orderName(item)} na sacola.`, true);
 }
 export function openCart() {
   if (!checkoutBusy) renderCart();
@@ -392,20 +413,23 @@ function renderCart() {
     show(
       "cart",
       "drawer",
-      `${header("Sua sacola")}${emptyState("bag", "Sua sacola está vazia", "Escolha uma pizza para começar seu pedido.")}`,
+      `${header("Sua sacola")}${emptyState("bag", "Sua sacola está vazia", "Escolha um item para começar seu pedido.")}`,
     );
     return;
   }
+  const missing = minimumOrder - bag.total;
   const rows = bag.items
     .map(
       (item, i) =>
-        `<article class="em-cart-row"><button class="em-item-photo" data-shop="edit" data-index="${i}" aria-label="Editar ${html(item.name)}"><img src="${html(item.image)}" alt=""></button><div class="em-row-body"><button class="em-item-name" data-shop="edit" data-index="${i}">${html(item.name)}</button>${item.note ? `<small>${html(item.note)}</small>` : ""}<div class="em-row-controls">${stepper(item.qty, "cart-minus", "cart-plus", item.name, i, 0, 99 - bag.count + item.qty)}<b>${formatPrice(item.price * item.qty)}</b></div></div></article>`,
+        `<article class="em-cart-row">${item.image ? `<button class="em-item-photo" data-shop="edit" data-index="${i}" aria-label="Editar ${html(item.name)}"><img src="${html(item.image)}" alt=""></button>` : ""}<div class="em-row-body"><button class="em-item-name" data-shop="edit" data-index="${i}">${html(item.name)}</button>${item.note ? `<small>${html(item.note)}</small>` : ""}<div class="em-row-controls">${stepper(item.qty, "cart-minus", "cart-plus", item.name, i, 0, 99 - bag.count + item.qty)}<b>${formatPrice(item.price * item.qty)}</b></div></div></article>`,
     )
     .join("");
   show(
     "cart",
     "drawer",
-    `${header("Sua sacola", "", `${bag.count} ${bag.count === 1 ? "pizza" : "pizzas"}`)}<div class="em-scroll em-cart-list">${rows}<button class="em-text-button em-add-more" type="button" data-shop="browse">${icon("plus", 17)} Adicionar mais pizzas</button></div><footer class="em-footer"><div class="em-total"><span>Total</span><b>${formatPrice(bag.total)}</b></div><button type="button" class="em-button em-wide" data-shop="checkout">Continuar para pagamento ${icon("next", 16)}</button></footer>`,
+    `${header("Sua sacola", "", `${bag.count} ${bag.count === 1 ? "item" : "itens"}`)}<div class="em-scroll em-cart-list">${rows}<button class="em-text-button em-add-more" type="button" data-shop="browse">${icon("plus", 17)} Adicionar mais itens</button></div><footer class="em-footer"><div class="em-total"><span>Total</span><b>${formatPrice(bag.total)}</b></div>
+      ${missing > 0 ? `<p class="em-minimum" role="status">Faltam ${formatPrice(missing)} para o pedido mínimo de ${formatPrice(minimumOrder)}.</p>` : ""}
+      <button type="button" class="em-button em-wide" data-shop="checkout" ${missing > 0 ? "disabled" : ""}>Continuar para pagamento ${icon("next", 16)}</button></footer>`,
   );
 }
 async function loadConfig() {
@@ -422,7 +446,7 @@ async function loadConfig() {
   }
 }
 async function openCheckout() {
-  if (!cart.length) return openCart();
+  if (snapshot().total < minimumOrder) return openCart();
   orderError = "";
   show(
     "checkout",
@@ -741,6 +765,7 @@ async function submitOrder(event) {
     method: customer.method,
     channel: !feePending() && online[customer.method] ? "online" : "counter",
     items: cart.map(({ id, qty, note }) => ({ id, quantity: qty, note })),
+    subtotal: snapshot().total,
     changeFor,
   };
   checkoutBusy = true;
@@ -1012,6 +1037,13 @@ function clickAction(event) {
       closeShop();
       hooks.onBrowse?.();
       break;
+    case "size": {
+      const position = dialog.querySelector(".em-product-scroll").scrollTop;
+      renderProduct(button.dataset.id, dialog.querySelector("#em-note").value);
+      dialog.querySelector(".em-product-scroll").scrollTop = position;
+      dialog.querySelector('.em-sizes [aria-pressed="true"]').focus({ preventScroll: true });
+      break;
+    }
     case "product-minus":
       changeProduct(-1);
       break;

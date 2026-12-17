@@ -1,6 +1,8 @@
 # Pizza do Emílio
 
-Cardápio com entrega ou retirada no balcão, sacola e acompanhamento do pagamento. Os sabores, os ingredientes e os preços em centavos ficam em [public/menu.json](public/menu.json).
+Cardápio com entrega ou retirada no balcão, sacola e acompanhamento do pagamento. O pedido mínimo de R$ 20,00 considera só os produtos, antes da entrega.
+
+Os produtos ficam em [public/menu.json](public/menu.json). Cada opção tem um `id` próprio e o preço em centavos em `price`. O valor riscado em `previousPrice` é opcional. A sacola, a cozinha e o recibo mostram o nome com a opção de tamanho, combo ou volume definida em `variant`. Para oferecer um sabor em dois tamanhos, mantenha o mesmo nome e a mesma indicação de meio a meio (`half`). Para incluir uma foto, salve o arquivo em `public/img` e informe o caminho em `image`, por exemplo `"/img/calabresa.webp"`. Sem esse campo, o produto aparece apenas com texto.
 
 Veja as [proteções baseadas nos guias da OWASP](SECURITY.md), os testes de segurança e os cuidados para publicação.
 

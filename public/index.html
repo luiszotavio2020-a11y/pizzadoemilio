@@ -52,9 +52,9 @@
                 ><input
                   id="search"
                   type="search"
-                  placeholder="Buscar sabor"
+                  placeholder="Buscar item"
                   enterkeyhint="search"
-                  aria-label="Buscar pizza por sabor ou ingrediente"
+                  aria-label="Buscar por sabor, ingrediente ou bebida"
                   autocomplete="off"
                 /><button id="clear-search" type="button" aria-label="Limpar busca" hidden>
                   <span data-icon="x"></span>
@@ -62,23 +62,26 @@
               </div>
             </div>
             <div class="filter-bar" role="group" aria-label="Filtrar por categoria">
-              <button class="filter active" type="button" aria-pressed="true" data-filter="Todas">
-                <span data-icon="grid"></span>Todas
+              <button class="filter active" type="button" aria-pressed="true" data-filter="Todos">
+                <span data-icon="grid"></span>Todos
               </button>
-              <button class="filter" type="button" aria-pressed="false" data-filter="Clássicas">
-                <span data-icon="pizza"></span>Clássicas
+              <button class="filter" type="button" aria-pressed="false" data-filter="Grandes">
+                <span data-icon="pizza"></span>Grandes
               </button>
-              <button class="filter" type="button" aria-pressed="false" data-filter="Especiais">
-                <span data-icon="sparkles"></span>Especiais
+              <button class="filter" type="button" aria-pressed="false" data-filter="Família">
+                <span data-icon="family"></span>Família
               </button>
-              <button class="filter" type="button" aria-pressed="false" data-filter="Meio a meio">
-                <span data-icon="half"></span>Meio a meio
+              <button class="filter" type="button" aria-pressed="false" data-filter="Combos">
+                <span data-icon="combo"></span>Combos
+              </button>
+              <button class="filter" type="button" aria-pressed="false" data-filter="Bebidas">
+                <span data-icon="drink"></span>Bebidas
               </button>
             </div>
           </div>
-          <div class="product-grid" id="products" aria-busy="true"></div>
+          <div id="products" aria-busy="true"></div>
           <div id="catalog-status" class="sr-only" role="status"></div>
-          <noscript>Ative o JavaScript para escolher suas pizzas e montar a sacola.</noscript>
+          <noscript>Ative o JavaScript para escolher seus itens e montar a sacola.</noscript>
         </section>
         <aside class="cart-side" aria-labelledby="aside-heading">
           <div class="side-header">
@@ -95,6 +98,7 @@
           </div>
           <div class="side-bottom">
             <div class="subtotal"><span>Subtotal</span><strong id="side-total">R$ 0,00</strong></div>
+            <p class="side-minimum" id="side-minimum"></p>
             <button class="side-checkout" id="review" disabled>
               Revisar pedido <span data-icon="arrow-right"></span>
             </button>
