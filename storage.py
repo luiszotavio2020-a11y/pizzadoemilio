@@ -2,6 +2,7 @@
 
 import json
 import os
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -58,16 +59,16 @@ class Supabase:
 
     def profile(self, token_hash):
         rows = self.request("customers", {
-            "select": "name,address",
+            "select": "name,address,phone",
             "token_hash": "eq." + token_hash,
             "expires_at": "gt.now",
         })
         return rows[0] if rows else None
 
-    def save_profile(self, token_hash, name, address, expires_at):
+    def save_profile(self, token_hash, name, address, expires_at, phone=""):
         self.request("customers", {"on_conflict": "token_hash"}, "POST", {
             "token_hash": token_hash, "sandbox": self.sandbox,
-            "name": name, "address": address, "expires_at": expires_at,
+            "name": name, "address": address, "expires_at": expires_at, "phone": phone,
         }, prefer="resolution=merge-duplicates,return=minimal")
 
     def delete_profile(self, token_hash):
@@ -76,6 +77,17 @@ class Supabase:
     def clear_expired_profiles(self):
         self.request("customers", {"expires_at": "lte.now"}, "DELETE", prefer="return=minimal")
         self.request("privacy_choices", {"expires_at": "lte.now"}, "DELETE", prefer="return=minimal")
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
+        self.request("orders", {"location_consent_at": "lte." + cutoff.isoformat(), "latitude": "not.is.null"},
+                     "PATCH", {"latitude": None, "longitude": None}, prefer="return=minimal")
+
+    def delivery_fee(self):
+        rows = self.request("delivery_settings", {"select": "fee", "limit": 1})
+        return rows[0]["fee"] if rows else None
+
+    def set_delivery_fee(self, fee):
+        self.request("delivery_settings", {"on_conflict": "sandbox"}, "POST",
+                     {"sandbox": self.sandbox, "fee": fee}, prefer="resolution=merge-duplicates,return=minimal")
 
     def privacy_choice(self, browser_hash):
         rows = self.request("privacy_choices", {
@@ -99,7 +111,7 @@ class Supabase:
         if not ids:
             return []
         return self.request("orders", {
-            "select": "id,number,created_at,total,paid_at,collected_at",
+            "select": "id,number,created_at,total,paid_at,collected_at,fulfillment,delivery_fee",
             "id": "in.(" + ",".join(ids) + ")",
             "order": "created_at.desc",
             "limit": 50,

@@ -40,6 +40,17 @@
       </section>
       <section id="board" hidden>
         <h1>Painel da equipe</h1>
+        <details id="fee-settings">
+          <summary>Taxa de entrega</summary>
+          <p>Vale só para novos pedidos. Deixe em branco para combinar a taxa com cada cliente ou use zero para entrega grátis.</p>
+          <form class="fee-form">
+            <label>Taxa padrão (R$)
+              <input inputmode="decimal" placeholder="A confirmar" maxlength="7" disabled />
+            </label>
+            <button class="secondary" disabled>Salvar taxa</button>
+            <small role="status"></small>
+          </form>
+        </details>
         <div class="tools">
           <div class="team-tabs" aria-label="Filas de pedidos" role="group">
             <button type="button" data-list="pending" aria-pressed="true">Pagamentos pendentes</button>

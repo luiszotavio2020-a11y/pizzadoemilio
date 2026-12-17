@@ -1,4 +1,4 @@
-const version = "2026-12-15.1";
+export const version = "2026-12-15.2";
 const defaults = { decided: false, profile: false, history: false };
 const notice = document.getElementById("cookie-notice");
 const settings = document.createElement("dialog");
@@ -17,7 +17,7 @@ settings.innerHTML = `
   </div>
   <label class="cookie-row">
     <span><strong>Preenchimento automático</strong>
-      <span>Permite salvar o nome e o endereço informados em Meus dados ou na compra por até 180 dias.</span></span>
+      <span>Permite salvar nome, telefone e endereço por até 180 dias. A localização exige autorização separada a cada pedido.</span></span>
     <input type="checkbox" role="switch" id="allow-profile" aria-label="Preenchimento automático">
   </label>
   <label class="cookie-row">

@@ -511,23 +511,147 @@ html.em-shop-open {
   color: #93391f;
   min-height: 42px;
 }
-.em-pickup {
+.em-fulfillment {
+  border: 0;
+  margin: 0 0 14px;
+  padding: 0;
+}
+.em-fulfillment legend {
+  font-size: 16px;
+  font-weight: 730;
+  margin-bottom: 9px;
+  padding: 0;
+}
+.em-modes, .em-contact {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.em-modes {
+  background: #f1efe8;
+  border-radius: 13px;
+  padding: 4px;
+  gap: 4px;
+}
+.em-modes label {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 12px;
+  justify-content: center;
+  gap: 9px;
+  font-weight: 700;
   color: var(--em-forest);
-  background: #edf1e8;
-  border: 1px solid #dfe6d8;
-  padding: 13px 15px;
+  border-radius: 10px;
+  min-height: 46px;
+  cursor: pointer;
+}
+.em-modes input {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+.em-modes label:has(:checked) {
+  background: var(--em-forest);
+  color: white;
+}
+.em-modes label:has(:focus-visible) {
+  outline: 2px solid #b77c12;
+  outline-offset: 2px;
+}
+.em-geo, .em-shop .em-counter-info {
+  margin-bottom: 19px;
+}
+.em-shop .em-locate, .em-geo-result, .em-counter-info, #geo-permission {
+  background: #edf3ea;
+  border: 1px solid #c7dcc8;
   border-radius: 11px;
-  margin-bottom: 20px;
+  color: var(--em-forest);
+  padding: 13px 14px;
+  width: 100%;
+  font-size: 14px;
 }
-.em-pickup :is(strong, span) {
+.em-shop .em-locate, .em-geo-result, .em-counter-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  font-weight: 700;
+  min-height: 49px;
+}
+.em-locate span, .em-geo-result > div {
+  flex: 1;
+}
+.em-locate:hover {
+  border-color: var(--em-forest);
+}
+.em-geo-result small {
   display: block;
+  font-weight: 500;
+  margin-top: 3px;
 }
-.em-pickup span {
+.em-geo-result button {
   font-size: 13px;
-  margin-top: 1px;
+  min-height: 38px;
+  text-decoration: underline;
+}
+.em-shop #geo-permission p, .em-shop .em-geo-status {
+  margin-top: 6px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+#geo-permission > div {
+  display: flex;
+  gap: 10px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+#geo-permission button {
+  background: transparent;
+  border: 1px solid #c2cfbf;
+  padding: 9px 12px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: bold;
+  min-height: 42px;
+}
+#geo-permission [data-shop="geo-allow"] {
+  background: var(--em-forest);
+  color: white;
+  border-color: var(--em-forest);
+  flex-grow: 1;
+}
+.em-shop .em-geo-status {
+  color: #83451d;
+}
+.em-contact {
+  grid-template-columns: minmax(0, 1fr) minmax(173px, 1fr);
+  margin-bottom: 14px;
+}
+.em-contact input {
+  min-width: 0;
+}
+.em-address strong { font-weight: inherit; }
+.em-address { margin-bottom: 10px; }
+.em-fee {
+  display: flex;
+  justify-content: space-between;
+  font-size: 14px;
+  color: #575b52;
+  margin-bottom: 7px;
+}
+.em-fee strong { color: var(--em-forest); }
+@media (max-width: 368px) {
+  .em-contact { grid-template-columns: minmax(0, 1fr); }
+  .em-shop .em-locate { padding-inline: 10px; gap: 6px; }
+  .em-shop .em-total { font-size: 14px; }
+}
+@media (max-height: 710px) {
+  #em-checkout .em-footer { padding-block: 10px max(10px, env(safe-area-inset-bottom)); }
+  #em-checkout .em-total { margin-bottom: 7px; }
 }
 .em-pay {
   margin: 14px 0 0;

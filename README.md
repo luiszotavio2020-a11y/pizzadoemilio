@@ -1,6 +1,6 @@
 # Pizza do Emílio
 
-Cardápio com retirada no balcão, sacola e acompanhamento do pagamento. Os sabores, os ingredientes e os preços em centavos ficam em [public/menu.json](public/menu.json).
+Cardápio com entrega ou retirada no balcão, sacola e acompanhamento do pagamento. Os sabores, os ingredientes e os preços em centavos ficam em [public/menu.json](public/menu.json).
 
 Veja as [proteções baseadas nos guias da OWASP](SECURITY.md), os testes de segurança e os cuidados para publicação.
 
@@ -48,7 +48,7 @@ PY
 
 ## Clientes que voltam
 
-O cliente pode salvar o nome e o endereço em **Meus dados** ou marcar **Lembrar meus dados neste navegador** ao finalizar o pedido. A opção **Excluir dados salvos** apaga o cadastro de preenchimento automático. O histórico de pedidos continua disponível. Como o atendimento está configurado para retirada no balcão, o endereço é opcional.
+O cliente pode salvar nome, telefone e endereço em **Meus dados** ou marcar **Lembrar meus dados neste navegador** ao finalizar o pedido. A opção **Excluir dados salvos** apaga o cadastro de preenchimento automático. O histórico de pedidos tem autorização própria. A localização nunca entra no cadastro.
 
 O Supabase guarda o cadastro e o resumo criptográfico de uma chave aleatória. Os cookies opcionais só funcionam com permissão. Outro navegador começa com o formulário vazio. Mesmo sem os opcionais, o cliente pode fazer um pedido e consultar o último recibo durante a sessão.
 
@@ -60,7 +60,15 @@ Em uma instalação existente, aplique a [migração de preferências](supabase/
 
 Ao mudar as finalidades ou introduzir outras tecnologias opcionais, revise os dois textos e o aviso. Atualize em conjunto a versão nas páginas, em `public/privacy.js` e em `server.py`. Uma versão desconhecida mantém os opcionais desativados. Antes de publicar, valide com o responsável pela loja os prazos de guarda dos registros de venda, os fornecedores e o canal de atendimento.
 
-## Receber no balcão
+## Entrega e retirada
+
+Em bancos existentes, aplique a [migração de entrega](supabase/migrations/20261216135848_entrega_telefone_localizacao.sql) antes de atualizar o servidor. A opção **Entrega** vem selecionada e exige nome, telefone com DDD e endereço ou localização. Em **Balcão** basta o nome.
+
+**Usar minha localização atual** pede autorização em cada compra e funciona em HTTPS ou localhost. A equipe só recebe as coordenadas após o pagamento. O cliente pode removê-las pelo recibo. A conclusão do atendimento apaga os dados de contato e destino do pedido. O servidor também limpa coordenadas com mais de 24 horas a cada hora.
+
+Em **Painel da equipe → Taxa de entrega**, salve um valor em reais para os próximos pedidos. Zero indica entrega grátis. Em branco, o cliente vê **A confirmar** e envia uma solicitação com sua preferência de pagamento. Nesse caso, combine a taxa e o pagamento com o cliente por telefone e registre a taxa em **Pagamentos pendentes**. O total é atualizado no recibo. Essas solicitações precisam de confirmação manual e não geram cobrança online.
+
+### Receber no balcão
 
 Sem uma conta de pagamento conectada, o cliente escolhe Pix, crédito, débito ou dinheiro e paga presencialmente. O caixa confere o crédito recebido, a aprovação na maquininha ou o dinheiro entregue. A confirmação do caixa libera o pedido para a cozinha.
 
@@ -78,7 +86,8 @@ Mantenha **Pizza do Emílio** pressionado no rodapé por **6 segundos**. O usuá
 
 1. Em **Pagamentos pendentes**, confira o número do pedido, o nome, o valor e a forma de pagamento.
 2. Para vendas no balcão, confirme o recebimento após conferir o dinheiro, o Pix ou a aprovação na Moderninha. Para pagamentos online, a operadora confirma o recebimento. Só então o pedido entra na **Fila da cozinha**.
-3. Após entregar o pedido ao cliente, registre a retirada. O pedido sai da fila e o histórico mantém o pagamento confirmado.
+3. Para entrega, use **Compartilhar com entregador** ou **Copiar dados da entrega** na fila da cozinha e envie somente ao entregador responsável. Se faltar o destino, confirme o endereço pelo telefone.
+4. Após concluir o atendimento, registre a entrega ou a retirada. O pedido sai da fila e o histórico mantém o pagamento confirmado.
 
 ### Operação pelo terminal
 
@@ -126,8 +135,10 @@ A API interna exige `STAFF_TOKEN` definido no servidor. Gere um segredo próprio
 | Operação | Rota |
 | --- | --- |
 | Listar pagamentos pendentes, presenciais e online | `GET /api/staff/pending` |
+| Definir taxa para novos pedidos, em centavos ou `null` | `POST /api/staff/delivery-fee` |
+| Registrar taxa combinada em centavos, por exemplo `{"fee":500}` | `POST /api/staff/orders/{orderId}/fee` |
 | Confirmar recebimento presencial | `POST /api/staff/orders/{orderId}/confirm` |
 | Consultar pedidos pagos para preparo | `GET /api/staff/kitchen` |
-| Registrar a retirada de um pedido pago | `POST /api/staff/orders/{orderId}/collect` |
+| Registrar a entrega ou retirada de um pedido pago | `POST /api/staff/orders/{orderId}/collect` |
 
 A operação pelo terminal funciona com a permissão local de acesso ao banco. As rotas internas ficam bloqueadas enquanto o token da equipe estiver ausente.

@@ -51,7 +51,7 @@ PROFILE_LIFETIME = 180 * 24 * 60 * 60
 HISTORY_COOKIE = "emilio_pedidos"
 CURRENT_COOKIE = "emilio_atual"
 PRIVACY_COOKIE = "emilio_privacidade"
-PRIVACY_VERSION = "2026-12-15.1"
+PRIVACY_VERSION = "2026-12-15.2"
 privacy_limit = RateLimit(30)
 CHECKOUT_LOCKS = [threading.Lock() for _ in range(64)]
 
@@ -102,6 +102,7 @@ def update_profile(token, data, expires_at):
     if not isinstance(profile, dict):
         raise Problem(400, "Confira seus dados.")
     name = required_text(profile.get("name"), 80, "Informe seu nome.")
+    phone = phone_number(profile.get("phone", ""))
     address = profile.get("address", "")
     if not valid_text(address, 240):
         raise Problem(400, "Use até 240 caracteres para o endereço.")
@@ -110,8 +111,8 @@ def update_profile(token, data, expires_at):
     address = address.strip()
     if not load_profile(token):
         token = secrets.token_urlsafe(32)
-    db.save_profile(profile_key(token), name, address, expires_at)
-    return {"name": name, "address": address}, token
+    db.save_profile(profile_key(token), name, address, expires_at, phone)
+    return {"name": name, "address": address, "phone": phone}, token
 
 
 def required_text(value, length, message):
@@ -120,13 +121,65 @@ def required_text(value, length, message):
     return value.strip()
 
 
+def phone_number(value, required=False):
+    if isinstance(value, str) and not value.strip() and not required:
+        return ""
+    if isinstance(value, str) and re.fullmatch(r"(?:\+55\s*)?[0-9 ().-]{10,22}", value.strip()):
+        digits = re.sub(r"[^0-9]", "", value)
+        if len(digits) in (12, 13) and digits.startswith("55"):
+            digits = digits[2:]
+        if re.fullmatch(r"[1-9][0-9]{9,10}", digits):
+            return digits
+    raise Problem(400, "Informe o telefone com DDD, com 10 ou 11 dígitos.")
+
+
+def checked_fee(value):
+    if type(value) is not int or not 0 <= value <= 999999:
+        raise Problem(400, "Informe uma taxa de entrega válida.")
+    return value
+
+
+def fulfillment_input(data):
+    # O cliente antigo só conhecia a retirada. A loja atual sempre envia a escolha.
+    mode = data.get("fulfillment", "pickup")
+    if mode not in ("pickup", "delivery"):
+        raise Problem(400, "Escolha entrega ou retirada no balcão.")
+    values = {"fulfillment": mode, "phone": phone_number(data.get("phone", ""), mode == "delivery"),
+              "delivery_fee": 0, "delivery_address": ""}
+    point = data.get("location")
+    if mode == "pickup":
+        if point is not None or data.get("locationConsent"):
+            raise Problem(400, "A retirada no balcão não usa localização.")
+        return values
+    address = data.get("address", "")
+    if not valid_text(address, 240) or (not address.strip() and point is None):
+        raise Problem(400, "Digite o endereço de entrega ou use sua localização atual.")
+    values["delivery_address"] = address.strip()
+    if point is not None:
+        if data.get("locationConsent") is not True or data.get("locationVersion") != PRIVACY_VERSION:
+            raise Problem(400, "Autorize o envio da localização para este pedido.")
+        if not isinstance(point, dict):
+            raise Problem(400, "Localização inválida.")
+        for key, limit in (("latitude", 90), ("longitude", 180)):
+            number = point.get(key)
+            if type(number) not in (float, int) or not -limit <= number <= limit:
+                raise Problem(400, "Confira sua localização ou digite o endereço.")
+            values[key] = round(number, 6)
+        values["location_version"] = PRIVACY_VERSION
+    fee = db.delivery_fee()
+    if data.get("deliveryFee") != fee:
+        raise Problem(409, "A taxa de entrega mudou. Volte à sacola e confira o valor atualizado.")
+    values["delivery_fee"] = fee
+    return values
+
+
 def order_input(data):
     request_id = data.get("requestId")
     try:
         request_id = str(uuid.UUID(request_id))
     except (ValueError, TypeError, AttributeError):
         raise Problem(400, "Atualize a sacola e tente novamente.")
-    name = required_text(data.get("name"), 80, "Informe o nome para retirada (até 80 caracteres).")
+    name = required_text(data.get("name"), 80, "Informe seu nome (até 80 caracteres).")
     method = data.get("method")
     if not isinstance(method, str) or method not in METHODS:
         raise Problem(400, "Escolha uma forma de pagamento.")
@@ -151,15 +204,19 @@ def order_input(data):
         })
     if sum(item["quantity"] for item in lines) > 99:
         raise Problem(400, "O limite é de 99 pizzas por pedido.")
-    total = sum(item["price"] * item["quantity"] for item in lines)
+    fulfillment = fulfillment_input(data)
+    total = sum(item["price"] * item["quantity"] for item in lines) + (fulfillment["delivery_fee"] or 0)
     change_for = data.get("changeFor")
     if change_for is not None and (
-        method != "cash" or type(change_for) is not int or not total <= change_for <= 99_999_999
+        method != "cash" or fulfillment["delivery_fee"] is None
+        or type(change_for) is not int or not total <= change_for <= 99_999_999
     ):
         raise Problem(400, "O valor para troco precisa cobrir o total do pedido.")
-    details = (name, method, lines, change_for)
+    details = (name, method, lines, change_for, fulfillment)
     fingerprint = hashlib.sha256(json.dumps(details, sort_keys=True).encode()).hexdigest()
-    return request_id, name, method, lines, total, change_for, fingerprint
+    if "latitude" in fulfillment:
+        fulfillment["location_consent_at"] = now()
+    return request_id, name, method, lines, total, change_for, fingerprint, fulfillment
 
 
 def order_summary(row):
@@ -167,6 +224,7 @@ def order_summary(row):
         "orderId": row["id"], "number": f'{row["number"]:04d}', "total": row["total"],
         "status": "paid" if row["paid_at"] else "pending", "createdAt": row["created_at"],
         "collectedAt": row["collected_at"],
+        "fulfillment": row.get("fulfillment", "pickup"), "deliveryFee": row.get("delivery_fee", 0),
     }
 
 
@@ -177,7 +235,24 @@ def public_order(row):
         "provider": row["provider"], "sandbox": SANDBOX,
         "items": row["items"], "changeFor": row["change_for"],
         "checkoutUrl": None if row["paid_at"] else row["checkout_url"],
+        "hasLocation": row.get("latitude") is not None,
     }
+
+
+def staff_order(row):
+    order = public_order(row)
+    if not row["collected_at"]:
+        order.update(phone=row.get("phone", ""), address=row.get("delivery_address", ""))
+        if order["hasLocation"] and row["paid_at"]:
+            order["location"] = {"latitude": row["latitude"], "longitude": row["longitude"]}
+    return order
+
+
+def billable_items(row):
+    items = list(row["items"])
+    if row.get("delivery_fee"):
+        items.append({"id": "entrega", "name": "Taxa de entrega", "quantity": 1, "price": row["delivery_fee"]})
+    return items
 
 
 def find_order(order_id):
@@ -214,7 +289,7 @@ def pagbank_checkout(row):
         "items": [{
             "reference_id": line["id"], "name": line["name"],
             "quantity": line["quantity"], "unit_amount": line["price"],
-        } for line in row["items"]],
+        } for line in billable_items(row)],
         "payment_methods": [{"type": PAGBANK_TYPES[row["method"]]}],
         "redirect_url": callback,
         "return_url": callback,
@@ -277,7 +352,7 @@ def create_preference(row):
         "items": [{
             "id": line["id"], "title": line["name"], "quantity": line["quantity"],
             "currency_id": "BRL", "unit_price": line["price"] / 100,
-        } for line in row["items"]],
+        } for line in billable_items(row)],
         "payment_methods": payment_methods,
         "back_urls": {state: callback for state in ("success", "failure", "pending")},
         "auto_return": "approved",
@@ -293,8 +368,8 @@ def create_preference(row):
 
 
 def create_order(data):
-    request_id, name, method, items, total, change_for, fingerprint = order_input(data)
-    provider = online_methods().get(method)
+    request_id, name, method, items, total, change_for, fingerprint, fulfillment = order_input(data)
+    provider = online_methods().get(method) if fulfillment["delivery_fee"] is not None else None
     channel = "online" if provider else "counter"
     if data.get("channel", channel) != channel:
         raise Problem(409, "As formas de pagamento mudaram. Atualize o cardápio e tente de novo.")
@@ -302,6 +377,7 @@ def create_order(data):
         "id": str(uuid.uuid4()), "request_id": request_id, "fingerprint": fingerprint,
         "name": name, "method": method, "channel": channel, "provider": provider,
         "items": items, "total": total, "change_for": change_for,
+        **fulfillment,
     })
     if not row or row["fingerprint"] != fingerprint:
         raise Problem(409, "A sacola mudou. Inicie um novo pedido.")
@@ -369,7 +445,20 @@ def verify_notification(headers, query):
     return payment_id
 
 
+def quote_delivery(row, fee):
+    if row.get("fulfillment") != "delivery" or row["delivery_fee"] is not None or row["paid_at"]:
+        raise Problem(409, "A taxa deste pedido já foi definida ou não se aplica.")
+    total = sum(line["price"] * line["quantity"] for line in row["items"]) + checked_fee(fee)
+    updated = db.update_order(row["id"], {"delivery_fee": fee, "total": total},
+                              {"delivery_fee": "is.null", "paid_at": "is.null", "fulfillment": "eq.delivery"})
+    if not updated or updated["delivery_fee"] != fee:
+        raise Problem(409, "Outro atendente atualizou este pedido. Atualize a fila.")
+    return staff_order(updated)
+
+
 def confirm_counter(row):
+    if row.get("delivery_fee", 0) is None:
+        raise Problem(409, "Defina a taxa combinada com o cliente antes de confirmar o pagamento.")
     if row["channel"] != "counter":
         raise Problem(409, "O pagamento online exige confirmação da operadora.")
     updated = db.update_order(row["id"], {"paid_at": now()},
@@ -379,14 +468,15 @@ def confirm_counter(row):
 
 def collect_order(row):
     if not row["paid_at"]:
-        raise Problem(409, "Confirme o pagamento antes da retirada.")
-    updated = db.update_order(row["id"], {"collected_at": now()},
+        raise Problem(409, "Confirme o pagamento antes de concluir o pedido.")
+    updated = db.update_order(row["id"], {"collected_at": now(), "latitude": None, "longitude": None,
+                                         "phone": "", "delivery_address": ""},
                               {"paid_at": "not.is.null", "collected_at": "is.null"})
     return public_order(updated)
 
 
 def staff_list(kitchen, include_online=False):
-    return [public_order(row) for row in db.queue(kitchen, include_online)]
+    return [staff_order(row) for row in db.queue(kitchen, include_online)]
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -416,7 +506,9 @@ class Handler(SimpleHTTPRequestHandler):
             "base-uri 'none'; form-action 'none'"
         ))
         self.send_header("X-Frame-Options", "DENY")
-        self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        page = getattr(self, "path", "").split("?", 1)[0]
+        geo = "(self)" if page in ("/", "/index.html") else "()"
+        self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=" + geo)
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -637,6 +729,7 @@ class Handler(SimpleHTTPRequestHandler):
             methods = online_methods()
             return self.json_response(200, {
                 "onlinePayments": bool(methods), "onlineMethods": methods, "sandbox": SANDBOX,
+                "deliveryFee": db.delivery_fee(),
             })
         if method == "POST" and path == "/api/pagbank":
             verify_pagbank(self.input(pagbank=True))
@@ -654,6 +747,20 @@ class Handler(SimpleHTTPRequestHandler):
             return self.json_response(201, order, cookies)
         if path == "/api/orders/history":
             return self.history(method)
+        revoke = re.fullmatch(r"/api/orders/([0-9a-f-]{36})/remove-location", path)
+        if method == "POST" and revoke:
+            self.input(limit=256)
+            oid = revoke[1]
+            current = self.cookie(CURRENT_COOKIE)
+            if oid.replace("-", "") != current and not (
+                self.privacy_choice().get("history") and oid in self.history_ids()
+            ):
+                raise Problem(403, "Abra o pedido no navegador em que foi feito.")
+            row = find_order(oid)
+            if row.get("latitude") is not None:
+                row = db.update_order(row["id"], {"latitude": None, "longitude": None},
+                                      {"fulfillment": "eq.delivery"})
+            return self.json_response(200, public_order(row))
         if method == "GET" and re.fullmatch(r"/api/orders/[0-9a-f-]{36}", path):
             return self.json_response(200, public_order(find_order(path.rsplit("/", 1)[1])))
         if method == "POST" and path == "/api/payments/webhook":
@@ -686,6 +793,17 @@ class Handler(SimpleHTTPRequestHandler):
                 self.require_staff(logout=True)
                 return self.json_response(200, {"ok": True}, self.staff_cookie(""))
             self.require_staff()
+            if method == "POST" and path == "/api/staff/delivery-fee":
+                data = self.input(limit=256)
+                if "fee" not in data:
+                    raise Problem(400, "Informe como cobrar a entrega.")
+                fee = None if data["fee"] is None else checked_fee(data["fee"])
+                db.set_delivery_fee(fee)
+                return self.json_response(200, {"deliveryFee": fee})
+            quote = re.fullmatch(r"/api/staff/orders/([0-9a-f-]{36})/fee", path)
+            if method == "POST" and quote:
+                fee = checked_fee(self.input(limit=256).get("fee"))
+                return self.json_response(200, quote_delivery(find_order(quote[1]), fee))
             if method == "GET" and path in ("/api/staff/pending", "/api/staff/kitchen"):
                 return self.json_response(200, {
                     "orders": staff_list(path.endswith("kitchen"), include_online=True),
@@ -724,6 +842,10 @@ def money(cents):
 
 def show_order(order):
     print(f"#{order['number']} · {order['name']} · {METHODS[order['method']]} · {money(order['total'])}")
+    if order.get("fulfillment") == "delivery":
+        fee = order["deliveryFee"]
+        print("  Entrega · " + ("taxa a confirmar" if fee is None else money(fee)))
+        print("  " + order.get("phone", "") + " · " + order.get("address", ""))
     for item in order["items"]:
         note = f" ({item['note']})" if item["note"] else ""
         print(f"  {item['quantity']} × {item['name']}{note}")

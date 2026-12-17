@@ -1,10 +1,12 @@
-import { enableProfile, preferences, privacyReady } from "./privacy.js";
+import { enableProfile, preferences, privacyReady, version } from "./privacy.js";
 
 const money = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 const formatPrice = (cents) => money.format(cents / 100);
 const methods = { pix: "Pix", credit: "Cartão de crédito", debit: "Cartão de débito", cash: "Dinheiro" };
 const store = { cart: "emilio.bag.v1", orders: "emilio.orders.v1", attempt: "emilio.checkout.v1" };
 const icons = {
+  delivery: '<path d="M2 5h12v12H8m-4 0H2V9m12 0h4l4 5v3h-2m-6 0h2M2 8h6M2 11h4"/><circle cx="6" cy="17" r="2.3"/><circle cx="18" cy="17" r="2.3"/>',
+  locate: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
   back: '<path d="m14 6-6 6 6 6"/>',
   next: '<path d="m10 6 6 6-6 6"/>',
@@ -95,18 +97,42 @@ let online = null,
   sandboxMode = false,
   configError = "",
   orderError = "";
-let customer = { name: "", address: "", method: "pix", change: "", remember: false };
+let customer = { name: "", phone: "", address: "", method: "pix", change: "", remember: false };
+let fulfillment = "delivery";
+let deliveryFee = null;
+let point = null;
+let locationRevision = 0;
 let profileReady;
 let savedProfile = null;
 let attempt = null;
 let historyReady;
 let attemptReady;
 
+function formatPhone(value) {
+  let digits = (value || "").replace(/\D/g, "");
+  if (digits.length >= 12 && digits.startsWith("55")) digits = digits.slice(2);
+  if (!/^[1-9]\d{9,10}$/.test(digits)) return value || "";
+  return `(${digits.slice(0, 2)}) ${digits.slice(2, -4)}-${digits.slice(-4)}`;
+}
+
 function profileFields(values, checkout = false) {
-  return `<label class="em-field" for="em-name">Nome
+  const delivery = checkout && fulfillment === "delivery";
+  return `<div class="em-contact">
+  <label class="em-field" for="em-name">Nome
     <input id="em-name" type="text" name="name" required autocomplete="name" maxlength="80"
       placeholder="Seu nome" value="${html(values.name)}">
   </label>
+  <label class="em-field" for="em-phone">Telefone ${delivery ? "com DDD" : "<span>Opcional</span>"}
+    <input id="em-phone" type="tel" inputmode="tel" name="phone" autocomplete="tel" maxlength="22"
+      ${delivery ? "required" : ""} placeholder="(91) 99999-9999" value="${html(formatPhone(values.phone))}">
+  </label>
+  </div>
+  ${!checkout || delivery ? `<label class="em-field em-address" for="em-address">
+    <strong id="em-address-label">${delivery ? "Endereço de entrega" : "Endereço"}</strong>
+    <span id="em-address-optional" ${delivery && !point ? "hidden" : ""}>Opcional</span>
+    <textarea id="em-address" name="address" rows="${checkout ? 2 : 3}" maxlength="240" autocomplete="street-address"
+      ${delivery && !point ? "required" : ""} placeholder="Rua, número, bairro, cidade e complemento">${html(values.address)}</textarea>
+  </label>` : ""}
   ${
     checkout || !preferences().profile
       ? `<label class="em-remember">
@@ -115,13 +141,8 @@ function profileFields(values, checkout = false) {
   </label>`
       : ""
   }
-  <label class="em-field em-address" for="em-address" ${checkout && !values.remember ? "hidden" : ""}>
-    Endereço <span>Opcional</span>
-    <textarea id="em-address" name="address" rows="${checkout ? 2 : 3}" maxlength="240" autocomplete="street-address"
-      placeholder="Rua, número, complemento, bairro e cidade">${html(values.address)}</textarea>
-  </label>
-  <p class="data-notice">${checkout ? "Usamos seu nome para a retirada. " : ""}
-    ${preferences().profile ? "Você pode excluir o cadastro em Meus dados." : "Ao marcar, você permite um cookie para preencher nome e endereço nas próximas compras."}
+  <p class="data-notice">${preferences().profile ? "Você pode excluir o cadastro em Meus dados." : "Ao marcar, você permite um cookie para lembrar nome, telefone e endereço."}
+    ${delivery ? "O GPS não fica no cadastro." : ""}
     <a href="/privacidade.html" target="_blank" rel="noopener">Política de privacidade</a>
   </p>`;
 }
@@ -129,6 +150,7 @@ function profileFields(values, checkout = false) {
 function useProfile(profile) {
   savedProfile = profile;
   customer.name = profile?.name || "";
+  customer.phone = profile?.phone || "";
   customer.address = profile?.address || "";
   customer.remember = Boolean(profile);
 }
@@ -195,7 +217,8 @@ async function saveProfile(values, source = "profile") {
 async function submitProfile(remove = false) {
   if (checkoutBusy) return;
   const form = dialog.querySelector("#em-profile");
-  const values = remove ? null : { name: form.elements.name.value, address: form.elements.address.value };
+  const values = remove ? null : { name: form.elements.name.value, phone: form.elements.phone.value, address: form.elements.address.value };
+  if (values && !validatePhone(form)) return;
   checkoutBusy = true;
   try {
     await saveProfile(values);
@@ -272,6 +295,7 @@ function stopPolling() {
   pollTimer = null;
 }
 function show(view, type, content) {
+  if (flow === "checkout" && view !== flow) forgetPoint();
   stopPolling();
   flow = view;
   toast.hidden = true;
@@ -390,6 +414,7 @@ async function loadConfig() {
     const data = await api("/api/config");
     if (!data.onlineMethods) throw new Error("Não foi possível consultar as formas de pagamento.");
     online = data.onlineMethods;
+    deliveryFee = data.deliveryFee ?? null;
     sandboxMode = data.sandbox;
   } catch (error) {
     online = null;
@@ -411,32 +436,151 @@ async function openCheckout() {
   renderCheckout();
 }
 
+function validatePhone(form) {
+  const input = form.elements.phone;
+  const text = input.value.trim();
+  const valid = (!text && !input.required) ||
+    (/^(?:\+55\s*)?[0-9 ().-]+$/.test(text) && /^\([1-9]\d\) \d{4,5}-\d{4}$/.test(formatPhone(text)));
+  input.setCustomValidity(valid ? "" : "Digite o telefone com DDD, com 10 ou 11 dígitos.");
+  if (!valid) input.reportValidity();
+  return valid;
+}
+
+function forgetPoint() {
+  locationRevision++;
+  point = null;
+}
+
+function fulfillmentFields() {
+  const delivery = fulfillment === "delivery";
+  return `<fieldset class="em-fulfillment">
+    <legend>Como quer receber?</legend>
+    <div class="em-modes">
+      <label><input type="radio" name="fulfillment" value="delivery" ${delivery ? "checked" : ""}>
+        ${icon("delivery", 22)} Entrega</label>
+      <label><input type="radio" name="fulfillment" value="pickup" ${!delivery ? "checked" : ""}>
+        ${icon("store", 21)} Balcão</label>
+    </div>
+  </fieldset>
+  ${delivery ? `<div class="em-geo" id="em-geo">
+    <button type="button" class="em-locate" data-shop="locate" aria-expanded="false" aria-controls="geo-permission">
+      ${icon("locate", 22)}<span>Usar minha localização atual</span>${icon("next", 16)}
+    </button>
+    <div id="geo-permission" hidden>
+      <strong>Compartilhar sua localização?</strong>
+      <p>Com sua autorização, vamos buscar sua posição uma vez. Ao enviar o pedido, a pizzaria e o entregador poderão usá-la só para esta entrega. Você também pode digitar o endereço.</p>
+      <div>
+        <button type="button" data-shop="geo-cancel">Cancelar</button>
+        <button type="button" data-shop="geo-allow">Permitir e localizar</button>
+      </div>
+    </div>
+    <div class="em-geo-result" hidden>
+      ${icon("check", 21)}<div><strong>Localização adicionada</strong><small></small></div>
+      <button type="button" class="em-text-button" data-shop="geo-remove">Remover</button>
+    </div>
+    <p class="em-geo-status" role="status" hidden></p>
+    <button type="button" class="em-text-button" data-shop="geo-stop" hidden>Cancelar busca</button>
+  </div>` : `<p class="em-counter-info">${icon("store")} Retirada no balcão da Pizza do Emílio</p>`}`;
+}
+
+function updatePoint(message = "") {
+  const box = dialog.querySelector("#em-geo");
+  if (!box) return;
+  const status = box.querySelector(".em-geo-status");
+  status.textContent = message;
+  status.hidden = !message;
+  box.querySelector('[data-shop="geo-stop"]').hidden = true;
+  const locate = box.querySelector(".em-locate");
+  locate.hidden = Boolean(point);
+  locate.disabled = false;
+  locate.setAttribute("aria-expanded", "false");
+  box.querySelector("#geo-permission").hidden = true;
+  const result = box.querySelector(".em-geo-result");
+  result.hidden = !point;
+  if (point) {
+    result.querySelector("small").textContent = point.accuracy
+      ? `Precisão estimada de ${point.accuracy} m. Confira o endereço.`
+      : "Somente para esta entrega.";
+  }
+  const address = dialog.querySelector("#em-address");
+  address.required = !point;
+  address.placeholder = point ? "Número, complemento ou referência para o entregador" : "Rua, número, bairro, cidade e complemento";
+  dialog.querySelector("#em-address-optional").hidden = !point;
+  dialog.querySelector("#em-address-label").textContent = point ? "Endereço ou referência" : "Endereço de entrega";
+  dialog.querySelector("#em-checkout [type=submit]").disabled = online === null;
+}
+
+function locateOnce() {
+  const box = dialog.querySelector("#em-geo");
+  if (!box || box.querySelector("#geo-permission").hidden || fulfillment !== "delivery") return;
+  const current = ++locationRevision;
+  const active = () => current === locationRevision && dialog.open && box.isConnected && fulfillment === "delivery";
+  if (!window.isSecureContext || !navigator.geolocation) {
+    updatePoint("A localização está indisponível neste navegador. Digite o endereço abaixo.");
+    return;
+  }
+  updatePoint("Buscando sua localização…");
+  box.querySelector('[data-shop="geo-stop"]').hidden = false;
+  box.querySelector(".em-locate").disabled = true;
+  dialog.querySelector("#em-checkout [type=submit]").disabled = true;
+  const fail = (error) => {
+    if (!active()) return;
+    const message = error.code === 1 ? "Permissão negada." : "Não foi possível localizar você.";
+    updatePoint(message + " Digite o endereço abaixo ou tente novamente.");
+  };
+  try {
+    navigator.geolocation.getCurrentPosition(({ coords }) => {
+      if (!active()) return;
+      if (!Number.isFinite(coords.latitude) || !Number.isFinite(coords.longitude)) return fail({});
+      point = {
+        latitude: Number(coords.latitude.toFixed(6)), longitude: Number(coords.longitude.toFixed(6)),
+        accuracy: Math.ceil(coords.accuracy),
+      };
+      updatePoint();
+      box.querySelector('[data-shop="geo-remove"]').focus({ preventScroll: true });
+    }, fail, { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 });
+  } catch (error) {
+    fail(error);
+  }
+}
+
+function feePending() {
+  return fulfillment === "delivery" && deliveryFee === null;
+}
+function totalDue() {
+  return snapshot().total + (fulfillment === "delivery" ? deliveryFee || 0 : 0);
+}
 function paymentCopy(method) {
+  if (feePending()) return "A taxa e a forma de pagamento serão combinadas com a pizzaria. Nenhum valor será cobrado agora.";
   const provider = online?.[method];
   if (provider) {
     const action =
       method === "pix" ? "Escaneie o QR Code ou copie o código Pix" : "Informe os dados do cartão";
     return `${action} na página do ${provider}. O preparo começa após a confirmação.`;
   }
+  if (fulfillment === "delivery") return "A pizzaria combinará o pagamento com você. O preparo começa após a confirmação.";
   if (method === "cash") return "A equipe confirma o recebimento no caixa antes de iniciar o preparo.";
   if (method === "pix") return "Pague o Pix no balcão. O preparo começa após a confirmação do caixa.";
   return "Pague na maquininha no balcão. O preparo começa após a confirmação do caixa.";
 }
 
 function submitLabel(method) {
+  if (feePending()) return "Solicitar entrega";
   if (online?.[method]) return `Pagar com ${online[method]}`;
   return "Confirmar pedido";
 }
 
 function renderCheckout() {
   const method = customer.method;
+  const delivery = fulfillment === "delivery";
+  const pending = feePending();
   const list = Object.entries(methods)
     .map(([id, label]) => {
       const symbol = id === "pix" || id === "cash" ? id : "card";
       return `<label class="em-method">
       <input type="radio" name="method" value="${id}" ${id === method ? "checked" : ""}>
       <span class="em-method-icon">${icon(symbol, 22)}</span><span>${label}</span>
-      <small>${online?.[id] ? "Online" : "No balcão"}</small><i></i>
+      <small>${!pending && online?.[id] ? "Online" : delivery ? "A combinar" : "No balcão"}</small><i></i>
     </label>`;
     })
     .join("");
@@ -447,12 +591,10 @@ function renderCheckout() {
     ${header("Finalizar pedido", "cart")}
     <form id="em-checkout" class="em-checkout-form">
       <div class="em-scroll em-fields">
-        <div class="em-pickup">${icon("store", 24)}<div>
-          <strong>Retirada no balcão</strong><span>Pizza do Emílio</span>
-        </div></div>
+        ${fulfillmentFields()}
         ${profileFields(customer, true)}
-        <fieldset class="em-pay"><legend>Forma de pagamento</legend>${list}</fieldset>
-        <div class="em-change" ${method !== "cash" ? "hidden" : ""}>
+        <fieldset class="em-pay"><legend>${pending ? "Preferência de pagamento" : "Forma de pagamento"}</legend>${list}</fieldset>
+        <div class="em-change" ${method !== "cash" || pending ? "hidden" : ""}>
           <label class="em-field" for="em-change">Troco para <span>Opcional</span>
             <input id="em-change" name="change" inputmode="decimal" type="text"
               maxlength="12" placeholder="Valor em R$" value="${html(customer.change)}">
@@ -466,13 +608,15 @@ function renderCheckout() {
       </div>
       <footer class="em-footer">
         ${sandboxMode ? '<p class="em-sandbox">Ambiente de teste do PagBank</p>' : ""}
-        <div class="em-total"><span>Total a pagar</span><b>${formatPrice(snapshot().total)}</b></div>
+        ${delivery ? `<div class="em-fee"><span>Taxa de entrega</span><strong>${pending ? "A confirmar" : deliveryFee === 0 ? "Grátis" : formatPrice(deliveryFee)}</strong></div>` : ""}
+        <div class="em-total"><span>${pending ? "Subtotal dos produtos" : "Total a pagar"}</span><b>${formatPrice(totalDue())}</b></div>
         <button type="submit" class="em-button em-wide" ${online === null ? "disabled" : ""}>
           <span id="em-submit-label">${submitLabel(method)}</span>${icon("next", 16)}
         </button>
       </footer>
     </form>`,
   );
+  if (delivery) updatePoint();
 }
 function errorInForm(message) {
   orderError = message;
@@ -561,27 +705,41 @@ async function submitOrder(event) {
   const fields = new FormData(form);
   const name = fields.get("name").trim();
   if (!name) {
-    errorInForm("Informe o nome de quem vai retirar o pedido.");
+    errorInForm("Informe o nome para o pedido.");
     dialog.querySelector("#em-name").focus();
     return;
   }
+  if (!validatePhone(form)) return;
+  const phone = fields.get("phone").trim();
+  const delivery = fulfillment === "delivery";
+  const address = delivery ? fields.get("address").trim() : "";
+  if (delivery && !point && !address) {
+    errorInForm("Digite o endereço de entrega ou use sua localização atual.");
+    form.elements.address.focus();
+    return;
+  }
   let changeFor = null;
-  if (customer.method === "cash" && customer.change.trim()) {
+  if (!feePending() && customer.method === "cash" && customer.change.trim()) {
     const input = customer.change.trim();
     if (!/^\d+([,.]\d{1,2})?$/.test(input)) {
       errorInForm("Informe o valor para troco em reais.");
       return;
     }
     changeFor = Math.round(Number(input.replace(",", ".")) * 100);
-    if (!Number.isSafeInteger(changeFor) || changeFor < snapshot().total) {
+    if (!Number.isSafeInteger(changeFor) || changeFor < totalDue()) {
       errorInForm("O valor para troco precisa cobrir o total do pedido.");
       return;
     }
   }
   const payload = {
-    name,
+    name, phone, fulfillment,
+    ...(delivery && { address, deliveryFee }),
+    ...(delivery && point && {
+      location: { latitude: point.latitude, longitude: point.longitude },
+      locationConsent: true, locationVersion: version,
+    }),
     method: customer.method,
-    channel: online[customer.method] ? "online" : "counter",
+    channel: !feePending() && online[customer.method] ? "online" : "counter",
     items: cart.map(({ id, qty, note }) => ({ id, quantity: qty, note })),
     changeFor,
   };
@@ -593,9 +751,10 @@ async function submitOrder(event) {
   try {
     const requestId = await checkoutId(payload);
     await historyReady;
-    const address = fields.get("address").trim();
-    if (fields.has("remember") && (name !== savedProfile?.name || address !== savedProfile?.address)) {
-      await saveProfile({ name, address }, "checkout");
+    const savedAddress = delivery ? address : savedProfile?.address || "";
+    if (fields.has("remember") && (name !== savedProfile?.name || savedAddress !== savedProfile?.address ||
+        formatPhone(phone) !== formatPhone(savedProfile?.phone))) {
+      await saveProfile({ name, phone, address: savedAddress }, "checkout");
     }
     const order = await api("/api/orders", {
       method: "POST",
@@ -605,6 +764,7 @@ async function submitOrder(event) {
     saveOrder(order);
     useProfile(savedProfile);
     customer.change = "";
+    fulfillment = "delivery";
     clearOrderedItems(payload.items);
     attempt = null;
     save(store.attempt, null);
@@ -622,7 +782,8 @@ async function submitOrder(event) {
   }
 }
 function statusLabel(order) {
-  if (order.collectedAt) return "Pedido retirado";
+  if (order.collectedAt) return order.fulfillment === "delivery" ? "Pedido entregue" : "Pedido retirado";
+  if (order.deliveryFee === null) return "Taxa de entrega a confirmar";
   return order.status === "paid" ? "Pagamento confirmado" : "Aguardando pagamento";
 }
 function paymentUrl(order) {
@@ -647,12 +808,18 @@ function dateLabel(date) {
 }
 function renderReceipt(order) {
   const paid = order.status === "paid";
+  const delivery = order.fulfillment === "delivery";
+  const pending = delivery && order.deliveryFee === null;
   const url = !paid && order.channel === "online" ? paymentUrl(order) : null;
-  const message = order.collectedAt
-    ? "Seu pedido foi entregue no balcão da pizzaria."
+  const message = pending
+    ? "A pizzaria vai combinar a taxa e o pagamento com você. O subtotal ainda não inclui a entrega."
+    : order.collectedAt
+    ? delivery ? "Seu pedido foi entregue." : "Seu pedido foi entregue no balcão da pizzaria."
     : paid
       ? "Seu pedido foi liberado para o preparo."
-      : order.channel === "counter"
+      : delivery && order.channel === "counter"
+        ? "Combine o pagamento com a pizzaria. O preparo começa após a confirmação."
+        : order.channel === "counter"
         ? `Pague no balcão ${order.method === "cash" ? "em dinheiro" : `com ${methods[order.method]}`}. O preparo começa após a confirmação do caixa.`
         : "O preparo começa assim que a operadora confirmar o pagamento.";
   const list = order.items
@@ -664,13 +831,55 @@ function renderReceipt(order) {
   show(
     "receipt",
     "drawer",
-    `${header(`Pedido #${order.number}`, "orders", dateLabel(order.createdAt))}<div class="em-scroll em-receipt"><section class="em-status ${paid ? "em-paid" : ""}"><div>${icon(paid ? "check" : "clock", 22)}<h3>${statusLabel(order)}</h3></div><p>${html(message)}</p>${url ? `<a class="em-button" href="${html(url)}" rel="noreferrer">Pagar com ${html(methods[order.method])} ${icon("next", 16)}</a>` : ""}</section><section class="em-receipt-lines"><h3>Resumo do pedido</h3><ul>${list}</ul><div class="em-total"><span>Total</span><b>${formatPrice(order.total)}</b></div></section><dl class="em-receipt-details"><div><dt>Retirada no balcão</dt><dd>${html(order.name)}</dd></div><div><dt>Forma de pagamento</dt><dd>${html(methods[order.method])}</dd></div>${order.changeFor ? `<div><dt>Troco para</dt><dd>${formatPrice(order.changeFor)}</dd></div>` : ""}</dl><p class="em-receipt-feedback" role="status"></p></div><footer class="em-footer">${paid ? '<button type="button" class="em-button em-wide" data-shop="browse">Voltar ao cardápio</button>' : `<button type="button" class="em-button em-outline em-wide" data-shop="refresh">${icon("refresh", 17)} Atualizar status</button>`}</footer>`,
+    `${header(`Pedido #${order.number}`, "orders", dateLabel(order.createdAt))}
+    <div class="em-scroll em-receipt">
+      <section class="em-status ${paid ? "em-paid" : ""}">
+        <div>${icon(paid ? "check" : "clock", 22)}<h3>${statusLabel(order)}</h3></div>
+        <p>${html(message)}</p>
+        ${url ? `<a class="em-button" href="${html(url)}" rel="noreferrer">Pagar com ${html(methods[order.method])} ${icon("next", 16)}</a>` : ""}
+      </section>
+      <section class="em-receipt-lines">
+        <h3>Resumo do pedido</h3><ul>${list}</ul>
+        ${delivery ? `<div class="em-fee"><span>Taxa de entrega</span><b>${pending ? "A confirmar" : order.deliveryFee ? formatPrice(order.deliveryFee) : "Grátis"}</b></div>` : ""}
+        <div class="em-total"><span>${pending ? "Subtotal" : "Total"}</span><b>${formatPrice(order.total)}</b></div>
+      </section>
+      <dl class="em-receipt-details">
+        <div><dt>${delivery ? "Entrega" : "Retirada no balcão"}</dt><dd>${html(order.name)}</dd></div>
+        <div><dt>${pending ? "Preferência de pagamento" : "Forma de pagamento"}</dt><dd>${html(methods[order.method])}</dd></div>
+        ${order.changeFor ? `<div><dt>Troco para</dt><dd>${formatPrice(order.changeFor)}</dd></div>` : ""}
+      </dl>
+      ${order.hasLocation ? '<button type="button" class="em-text-button" data-shop="revoke-point">Remover localização deste pedido</button>' : ""}
+      <p class="em-receipt-feedback" role="status"></p>
+    </div>
+    <footer class="em-footer">
+      ${paid ? '<button type="button" class="em-button em-wide" data-shop="browse">Voltar ao cardápio</button>' : `<button type="button" class="em-button em-outline em-wide" data-shop="refresh">${icon("refresh", 17)} Atualizar status</button>`}
+    </footer>`,
   );
   activeReceipt = order.orderId;
   if (!order.collectedAt)
     pollTimer = setInterval(() => {
       if (document.visibilityState === "visible") refreshReceipt(false);
     }, 10000);
+}
+async function revokePoint(button) {
+  if (!window.confirm("Remover o ponto do pedido? Se necessário, combine o endereço com a pizzaria. O entregador pode já ter recebido o ponto.")) return;
+  const id = activeReceipt;
+  button.disabled = true;
+  try {
+    const order = await api(`/api/orders/${encodeURIComponent(id)}/remove-location`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+    });
+    saveOrder(order);
+    if (dialog.open && flow === "receipt" && id === activeReceipt) {
+      renderReceipt(order);
+      dialog.querySelector(".em-receipt-feedback").textContent = "Localização removida do pedido.";
+    }
+  } catch (error) {
+    if (button.isConnected) {
+      button.disabled = false;
+      dialog.querySelector(".em-receipt-feedback").textContent = error.message;
+    }
+  }
 }
 async function refreshReceipt(manual) {
   if (checkingReceipt || flow !== "receipt" || !dialog.open) return;
@@ -685,6 +894,8 @@ async function refreshReceipt(manual) {
     if (dialog.open && flow === "receipt" && id === activeReceipt) {
       if (
         previous?.status !== order.status ||
+        previous?.deliveryFee !== order.deliveryFee ||
+        previous?.hasLocation !== order.hasLocation ||
         previous?.collectedAt !== order.collectedAt ||
         previous?.checkoutUrl !== order.checkoutUrl
       )
@@ -767,6 +978,26 @@ function clickAction(event) {
   const index = Number(button.dataset.index);
   const action = button.dataset.shop;
   switch (action) {
+    case "locate":
+      dialog.querySelector("#geo-permission").hidden = false;
+      dialog.querySelector(".em-geo-status").hidden = true;
+      button.hidden = true;
+      button.setAttribute("aria-expanded", "true");
+      dialog.querySelector('[data-shop="geo-allow"]').focus({ preventScroll: true });
+      break;
+    case "geo-stop":
+    case "geo-cancel":
+    case "geo-remove":
+      forgetPoint();
+      updatePoint();
+      dialog.querySelector(".em-locate").focus({ preventScroll: true });
+      break;
+    case "geo-allow":
+      locateOnce();
+      break;
+    case "revoke-point":
+      revokePoint(button);
+      break;
     case "profile":
       openProfile();
       break;
@@ -828,17 +1059,26 @@ function clickAction(event) {
 }
 function onFormInput(event) {
   const field = event.target;
+  if (field.name === "phone") field.setCustomValidity("");
   if (flow !== "checkout") return;
+  if (field.name === "fulfillment" && field.value !== fulfillment) {
+    forgetPoint();
+    fulfillment = field.value;
+    orderError = "";
+    renderCheckout();
+    dialog.querySelector('[name="fulfillment"]:checked').focus({ preventScroll: true });
+    return;
+  }
   if (field.name === "name") customer.name = field.value;
+  if (field.name === "phone") customer.phone = field.value;
   if (field.name === "address") customer.address = field.value;
   if (field.name === "remember") {
     customer.remember = field.checked;
-    dialog.querySelector(".em-address").hidden = !field.checked;
   }
   if (field.name === "change") customer.change = field.value;
   if (field.name === "method") {
     customer.method = field.value;
-    dialog.querySelector(".em-change").hidden = field.value !== "cash";
+    dialog.querySelector(".em-change").hidden = field.value !== "cash" || feePending();
     dialog.querySelector("#em-pay-info").textContent =
       online === null ? "Consultando as formas de pagamento…" : paymentCopy(field.value);
     dialog.querySelector("#em-submit-label").textContent = submitLabel(field.value);
@@ -882,12 +1122,17 @@ export function initShop(menu, callbacks = {}) {
     if (dialog.open) return;
     if (history.state?.emilioDialog) history.back();
     stopPolling();
+    forgetPoint();
+    fulfillment = "delivery";
     flow = "";
     activeReceipt = null;
     document.documentElement.classList.remove("em-shop-open");
     if (opener?.isConnected) opener.focus({ preventScroll: true });
   });
   dialog.addEventListener("input", onFormInput);
+  dialog.addEventListener("focusout", ({ target }) => {
+    if (target.name === "phone") target.value = formatPhone(target.value);
+  });
   dialog.addEventListener("submit", (event) => {
     event.preventDefault();
     if (flow === "profile") submitProfile();

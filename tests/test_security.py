@@ -35,6 +35,7 @@ class SecurityTests(unittest.TestCase):
         self.password = secrets.token_urlsafe(24)
         self.db = Mock()
         self.db.queue.return_value = []
+        self.db.delivery_fee.return_value = None
         settings = patch.multiple(
             server, db=self.db, STAFF_TOKEN=self.password, STAFF_USER="admin",
             sessions=StaffSessions(), login_limit=RateLimit(5), payment_request=Mock(),
@@ -71,6 +72,8 @@ class SecurityTests(unittest.TestCase):
 
     def test_headers_and_https(self):
         headers, _ = self.request("/")
+        self.assertIn("geolocation=(self)", headers["Permissions-Policy"])
+        self.assertIn("geolocation=()", self.request("/equipe.html")[0]["Permissions-Policy"])
         self.assertIn("frame-ancestors 'none'", headers["Content-Security-Policy"])
         self.assertNotIn("unsafe-inline", headers["Content-Security-Policy"])
         self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
@@ -203,6 +206,88 @@ class SecurityTests(unittest.TestCase):
         self.assertIsNone(self.request("/api/profile", headers={"Cookie": first})[1]["profile"])
         self.request("/api/profile", data, {"Cookie": first}, status=403)
 
+    def delivery(self):
+        return {"requestId": str(uuid.uuid4()), "items": [{"id": "calabresa", "quantity": 1}],
+                "name": "Cliente de teste", "phone": "(91) 99999-9999", "fulfillment": "delivery",
+                "method": "pix", "deliveryFee": None, "address": "Rua de teste, 10"}
+
+    def test_delivery_validation_and_consent(self):
+        data = self.delivery()
+        point = {"latitude": -1.4, "longitude": -48.4}
+        gps = {"location": point, "locationConsent": True, "locationVersion": server.PRIVACY_VERSION}
+        for change in ({"phone": ""}, {"phone": "123"}, {"address": " "}, {"location": point},
+                       {**gps, "locationConsent": "true"}, {**gps, "locationVersion": "antiga"},
+                       {**gps, "fulfillment": "pickup"}, {**gps, "location": {**point, "latitude": 91}},
+                       {**gps, "location": {**point, "longitude": False}}):
+            self.request("/api/orders", {**data, **change}, status=400)
+        self.db.create_order.assert_not_called()
+        self.assertEqual(server.fulfillment_input(data)["phone"], "91999999999")
+        self.assertNotIn("latitude", server.fulfillment_input(data))
+        self.assertEqual(server.fulfillment_input({**data, "fulfillment": "pickup", "phone": ""})[
+            "delivery_address"], "")
+
+    def test_quote_before_payment_and_limited_location_access(self):
+        data = {**self.delivery(), "address": "", "location": {"latitude": 1.25, "longitude": 2.75},
+                "locationConsent": True, "locationVersion": server.PRIVACY_VERSION}
+        row = {"number": 10, "created_at": server.now(), "paid_at": None,
+               "collected_at": None, "checkout_url": None}
+        def apply_changes(values):
+            row.update(values)
+            return row
+        self.db.create_order.side_effect = apply_changes
+        self.db.order.return_value = row
+        self.db.update_order.side_effect = lambda oid, values, filters: apply_changes(values)
+        with patch.object(server, "online_methods", return_value={"pix": "PagBank"}):
+            headers, receipt = self.request("/api/orders", data, status=201)
+        server.payment_request.assert_not_called()
+        self.assertTrue(row["location_consent_at"])
+        self.assertTrue(receipt["hasLocation"])
+        self.assertTrue({"location", "phone", "address", "latitude"}.isdisjoint(receipt))
+        self.assertNotIn("location", server.staff_order(row))
+        auth = self.login()
+        path = "/api/staff/orders/" + row["id"]
+        revoke = "/api/orders/" + row["id"] + "/remove-location"
+        self.request(revoke, {}, status=403)
+        self.request(path + "/fee", {"fee": 500}, status=401)
+        self.request(path + "/confirm", {}, auth, status=409)
+        self.request(path + "/collect", {}, auth, status=409)
+        self.db.update_order.assert_not_called()
+        self.request(path + "/fee", {"fee": 500}, auth)
+        self.assertEqual(row["total"], 4300)
+        self.assertIsNone(row["paid_at"])
+        self.request(path + "/fee", {"fee": 0}, auth, status=409)
+        self.request(path + "/confirm", {}, auth)
+        self.assertEqual(server.staff_order(row)["location"], data["location"])
+        self.request(revoke, {}, {"Cookie": headers["Set-Cookie"].split(";")[0]})
+        self.assertIsNone(row["latitude"])
+        self.assertIsNone(row["longitude"])
+        self.request(path + "/collect", {}, auth)
+        self.assertEqual(row["phone"], "")
+        self.assertNotIn("phone", server.staff_order(row))
+
+    def test_fee_settings_and_online_amount(self):
+        auth = self.login()
+        path = "/api/staff/delivery-fee"
+        self.request(path, {"fee": 500}, status=401)
+        for invalid in (True, -1, 1000000, 1.5):
+            self.request(path, {"fee": invalid}, auth, status=400)
+        for fee in (None, 0, 500):
+            self.request(path, {"fee": fee}, auth)
+            self.db.set_delivery_fee.assert_called_with(fee)
+        self.db.delivery_fee.return_value = 500
+        data = self.delivery()
+        self.request("/api/orders", data, status=409)
+        data["deliveryFee"] = 500
+        oid, _, method, items, total, *_ = server.order_input(data)
+        self.assertEqual(total, 4300)
+        result = {"id": "CHEC_test", "links": [{"rel": "PAY", "href": "https://checkout.pagbank.com.br"}]}
+        server.payment_request.return_value = result
+        server.pagbank_checkout({**data, "id": oid, "method": method, "items": items, "delivery_fee": 500})
+        body = server.payment_request.call_args.args[2]
+        self.assertEqual(sum(i["quantity"] * i["unit_amount"] for i in body["items"]), total)
+        self.assertNotIn(data["phone"], str(body))
+        self.assertNotIn(data["address"], str(body))
+
     def test_order_history_uses_private_cookie_and_returns_only_summaries(self):
         oid = str(uuid.uuid4())
         consent = self.privacy(history=True)[0].split(";")[0]
@@ -220,6 +305,7 @@ class SecurityTests(unittest.TestCase):
         self.db.history.assert_called_once_with([oid])
         self.assertEqual(set(data["orders"][0]), {
             "orderId", "number", "total", "createdAt", "status", "collectedAt",
+            "fulfillment", "deliveryFee",
         })
         self.request("/api/orders/history", {"ids": ["inválido"]}, auth, status=400)
         migrated, _ = self.request("/api/orders/history", {"ids": [oid]}, auth)
